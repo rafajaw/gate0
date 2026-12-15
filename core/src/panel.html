@@ -1,0 +1,1886 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gate0 ops room</title>
+<meta name="description" content="gate0: A security gate for sensitive actions that learns from your decisions and keeps a human in the loop.">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#fbf7f2">
+<style>
+/* Two looks: every color is light-dark(pastel light, pastel dark). The page follows the system's
+   setting until the sun/moon toggle sets data-theme; the fonts follow the same choice and fall back in order. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f6f0e7, #272c36); --panel: light-dark(#fbf7f2, #2e3440); --panel-raised: light-dark(#fffdf9, #3b4252);
+  --line: light-dark(#e2d8ca, #434c5e); --line-strong: light-dark(#d3c5b1, #4c566a);
+  --text: light-dark(#2b2d42, #eceff4); --muted: light-dark(#6b6f85, #a3adc2); --faint: light-dark(#8a8da0, #7f8aa0);
+  --allow: light-dark(#2a9d8f, #a3be8c); --allow-dim: light-dark(rgba(42, 157, 143, 0.14), rgba(163, 190, 140, 0.16));
+  --block: light-dark(#e76f51, #bf616a); --block-dim: light-dark(rgba(231, 111, 81, 0.14), rgba(191, 97, 106, 0.18));
+  --pending: light-dark(#d99a1e, #ebcb8b); --pending-text: light-dark(#9a6a00, #ebcb8b); --pending-dim: light-dark(rgba(217, 154, 30, 0.16), rgba(235, 203, 139, 0.16));
+  --accent: light-dark(#7b6cf6, #88c0d0); --accent-dim: light-dark(rgba(123, 108, 246, 0.14), rgba(136, 192, 208, 0.16));
+  --on-accent: light-dark(#ffffff, #2e3440); --on-pending: light-dark(#2b2d42, #2e3440); --on-block: #1a0505; --on-allow: light-dark(#ffffff, #2e3440);
+  --field: light-dark(#f3ede4, #272c36); --code-bg: light-dark(#f3ede4, #272c36); --code-text: light-dark(#2b2d42, #e5e9f0);
+  --track: light-dark(#e9e0d3, #434c5e); --knob: light-dark(#ffffff, #d8dee9);
+  --login-glow: light-dark(#ece6ff, #3b4a5e); --login-card: light-dark(rgba(255, 253, 249, 0.94), rgba(46, 52, 64, 0.94));
+  --shadow: light-dark(rgba(60, 45, 20, 0.14), rgba(0, 0, 0, 0.45)); --backdrop: light-dark(rgba(43, 45, 66, 0.35), rgba(0, 0, 0, 0.55));
+  --mode: var(--allow); --mode-text: var(--allow); --mode-dim: var(--allow-dim);
+  --radius: 14px;
+  --sans: "IBM Plex Sans", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "DM Mono", "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --sans: "Noto Sans", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --mono: "Hack", "DM Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; --sans: "Noto Sans", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --mono: "Hack", "DM Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+body.review-all { --mode: var(--pending); --mode-text: var(--pending-text); --mode-dim: var(--pending-dim); }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.45 var(--sans); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.hidden { display: none !important; }
+
+#login { position: fixed; inset: 0; display: grid; place-items: center; background: radial-gradient(1200px 600px at 50% -10%, var(--login-glow) 0%, var(--bg) 60%); }
+.login-card { width: min(440px, 92vw); padding: 36px; border: 1px solid var(--line); border-radius: 20px; background: var(--login-card); box-shadow: 0 30px 80px var(--shadow); }
+.login-card h1 { margin: 18px 0 6px; font-size: 26px; letter-spacing: -0.02em; }
+.login-card p { margin: 0 0 22px; color: var(--muted); }
+.login-card input { width: 100%; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--field); color: var(--text); font: 14px var(--mono); outline: none; }
+.login-card input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+.login-card button { width: 100%; margin-top: 14px; padding: 14px; border: 0; border-radius: 12px; background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.login-error { min-height: 20px; margin-top: 12px; color: var(--block); font-size: 13px; }
+
+#app { display: grid; grid-template-rows: auto auto 1fr; height: 100vh; }
+header { display: flex; align-items: center; gap: 22px; padding: 14px 26px; border-bottom: 1px solid var(--line); background: linear-gradient(90deg, var(--mode-dim), transparent 55%); transition: background 0.4s; position: relative; }
+header::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--mode); box-shadow: 0 0 18px var(--mode); transition: background 0.4s; }
+.brand { display: flex; align-items: center; gap: 12px; font-weight: 800; font-size: 22px; letter-spacing: -0.03em; }
+.brand small { font-weight: 500; font-size: 13px; color: var(--muted); letter-spacing: 0; }
+.mode-label { padding: 6px 14px; border-radius: 999px; font-weight: 800; font-size: 13px; letter-spacing: 0.12em; color: var(--mode-text); background: var(--mode-dim); border: 1px solid var(--mode); }
+.spacer { flex: 1; }
+.review-all-switch { display: flex; align-items: center; gap: 14px; padding: 10px 18px 10px 14px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--panel); user-select: none; }
+.review-all-switch .track { width: 74px; height: 38px; border-radius: 999px; background: var(--track); position: relative; transition: background 0.3s; }
+.review-all-switch .knob { position: absolute; top: 4px; left: 4px; width: 30px; height: 30px; border-radius: 50%; background: var(--knob); box-shadow: 0 1px 3px var(--shadow); transition: transform 0.3s, background 0.3s; }
+body.review-all .review-all-switch .track { background: var(--pending); }
+body.review-all .review-all-switch .knob { transform: translateX(36px); background: #ffffff; }
+.review-all-switch strong { display: block; font-size: 15px; }
+.review-all-switch span { display: block; font-size: 12px; color: var(--muted); }
+.review-all-switch.disabled { opacity: 0.55; cursor: not-allowed; }
+.identity { text-align: right; font-size: 13px; color: var(--muted); }
+.identity b { color: var(--text); }
+.connection { width: 10px; height: 10px; border-radius: 50%; background: var(--block); box-shadow: 0 0 10px var(--block); }
+.connection.live { background: var(--allow); box-shadow: 0 0 10px var(--allow); }
+.ghost { padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line-strong); background: transparent; color: var(--muted); font-size: 13px; }
+
+#alert { display: flex; align-items: center; gap: 14px; padding: 12px 26px; background: var(--block); color: var(--on-block); font-weight: 800; letter-spacing: 0.02em; animation: flash 0.9s infinite alternate; }
+@keyframes flash { from { filter: brightness(1); } to { filter: brightness(1.35); } }
+
+.counters { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; padding: 16px 26px 0; }
+.counter { padding: 16px 20px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); }
+.counter label { display: block; font-size: 12px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+.counter .value { margin-top: 4px; font-size: 40px; font-weight: 800; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.counter.allow .value { color: var(--allow); } .counter.block .value { color: var(--block); } .counter.pending .value { color: var(--pending-text); }
+.counter .sub { font-size: 12px; color: var(--faint); }
+
+main { display: grid; grid-template-columns: 1.3fr 1fr 0.95fr; gap: 14px; padding: 14px 26px 22px; min-height: 0; }
+.column { display: flex; flex-direction: column; min-height: 0; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); overflow: hidden; }
+.column-head { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.column-head h2 { margin: 0; font-size: 13px; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
+.column-body { flex: 1; overflow: auto; padding: 14px; }
+.tabs { display: flex; gap: 6px; margin-left: auto; }
+.tab { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line-strong); background: transparent; color: var(--muted); font-size: 13px; font-weight: 600; }
+.tab.active { background: var(--accent-dim); border-color: var(--accent); color: var(--text); }
+.tab .badge { margin-left: 6px; padding: 0 7px; border-radius: 999px; background: var(--pending); color: var(--on-pending); font-size: 11px; font-weight: 800; }
+
+.card { position: relative; margin-bottom: 12px; padding: 16px 18px; border-radius: 12px; background: var(--panel-raised); border: 1px solid var(--line); border-left: 4px solid var(--pending); outline: none; }
+.card.selected { border-color: var(--accent); border-left-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+.card-top { display: flex; align-items: baseline; gap: 10px; }
+.tool { font: 700 18px var(--mono); letter-spacing: -0.01em; }
+.meta { font-size: 12px; color: var(--muted); }
+.deadline { margin-left: auto; font: 700 13px var(--mono); color: var(--pending-text); }
+.deadline.urgent { color: var(--block); }
+.scores { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0; }
+.score label { display: flex; justify-content: space-between; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.score .bar { height: 6px; margin-top: 5px; border-radius: 99px; background: var(--track); overflow: hidden; }
+.score .fill { height: 100%; border-radius: 99px; }
+.body-block { margin: 0; padding: 12px 14px; max-height: 220px; overflow: auto; border-radius: 10px; background: var(--code-bg); border: 1px solid var(--line); font: 12.5px/1.5 var(--mono); color: var(--code-text); white-space: pre-wrap; word-break: break-word; }
+.context-label { margin: 10px 0 4px; font-size: 11px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--pending-text); }
+.actions { display: flex; gap: 10px; margin-top: 14px; }
+.decide { flex: 1; padding: 13px; border-radius: 11px; font-weight: 800; letter-spacing: 0.12em; border: 1px solid; background: transparent; position: relative; overflow: hidden; }
+.decide.approve { color: var(--allow); border-color: var(--allow); }
+.decide.block { color: var(--block); border-color: var(--block); }
+.decide.approve:hover { background: var(--allow-dim); } .decide.block:hover { background: var(--block-dim); }
+/* Hold to decide: the button fills from the left in its own color while it is held, and the label turns
+   to the background color where the fill has passed, like a negative: the fill is a copy of the label, clipped to the
+   progress. Letting go early or moving off it drains the fill and sends nothing. A short click shows how, above the
+   button; two quick clicks warn. Once full, the button keeps those colors while it sends and shows the outcome. */
+.decide { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.decide .hold { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; background: var(--verdict); color: var(--on-verdict); clip-path: inset(0 calc(100% - var(--progress, 0%)) 0 0); }
+.decide.sending .hold, .decide.confirmed .hold { display: none; }
+.decide.draining .hold { transition: clip-path 220ms ease-in; }
+.actions { position: relative; }
+.hold-bubble { position: absolute; bottom: calc(100% + 10px); transform: translateX(-50%); padding: 7px 11px; border-radius: 9px; background: var(--text); color: var(--panel); font-size: 12.5px; font-weight: 600; text-align: center; pointer-events: none; box-shadow: 0 8px 24px var(--shadow); animation: bubble-in 160ms ease-out; z-index: 2; }
+.hold-bubble::after { content: ""; position: absolute; left: 50%; top: 100%; margin-left: -6px; border: 6px solid transparent; border-top-color: var(--text); }
+.hold-bubble.warning { background: var(--pending); color: var(--on-pending); }
+.hold-bubble.warning::after { border-top-color: var(--pending); }
+@keyframes bubble-in { from { opacity: 0; transform: translate(-50%, 4px); } to { opacity: 1; transform: translate(-50%, 0); } }
+/* A decision's hand-off: the button says "sending" until gate0 answers, then shows the outcome with a pulse; the
+   card slides out to the left and the cards below close the gap; the next one's buttons wait before they take a click. */
+.decide.approve { --verdict: var(--allow); --on-verdict: var(--on-allow); } .decide.block { --verdict: var(--block); --on-verdict: var(--on-block); }
+.decide { transition: background 160ms, color 160ms, opacity 200ms; }
+.decide.sending, .decide.sending:hover { cursor: progress; background: var(--verdict); color: var(--on-verdict); }
+.decide.confirmed, .decide.confirmed:hover { background: var(--verdict); color: var(--on-verdict); animation: confirm-pulse 600ms ease-out; }
+.card.deciding .decide:not(.sending):not(.confirmed) { opacity: 0.2; pointer-events: none; }
+.decide.refused { animation: refuse-shake 360ms; }
+@keyframes confirm-pulse { 0% { transform: scale(1); box-shadow: 0 0 0 0 color-mix(in srgb, var(--verdict) 60%, transparent); } 30% { transform: scale(1.04); } 100% { transform: scale(1); box-shadow: 0 0 0 14px transparent; } }
+@keyframes refuse-shake { 0%, 100% { transform: none; } 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
+.card.leaving { transform: translateX(-108%); opacity: 0; height: 0 !important; margin-bottom: 0; padding-top: 0; padding-bottom: 0; border-top-width: 0; border-bottom-width: 0; overflow: hidden; transition: transform 300ms cubic-bezier(0.4, 0, 1, 1), opacity 300ms, height 240ms ease 200ms, margin 240ms ease 200ms, padding 240ms ease 200ms, border-width 240ms ease 200ms; }
+.card.arriving { animation: card-arrive 380ms cubic-bezier(0, 0, 0.2, 1); }
+.card.next-up { animation: next-up 900ms ease-out; }
+#queue.arming .decide { pointer-events: none; opacity: 0.45; }
+@keyframes card-arrive { from { transform: translateX(48px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes next-up { 0% { box-shadow: 0 0 0 0 var(--accent-dim); } 40% { box-shadow: 0 0 0 8px var(--accent-dim); } 100% { box-shadow: 0 0 0 3px var(--accent-dim); } }
+.roll { display: inline-grid; overflow: hidden; vertical-align: bottom; }
+.roll > span { grid-area: 1 / 1; }
+.roll.up .roll-old { animation: roll-out-up 320ms forwards; } .roll.up .roll-new { animation: roll-in-up 320ms; }
+.roll.down .roll-old { animation: roll-out-down 320ms forwards; } .roll.down .roll-new { animation: roll-in-down 320ms; }
+@keyframes roll-out-up { to { transform: translateY(-100%); opacity: 0; } } @keyframes roll-in-up { from { transform: translateY(100%); opacity: 0; } }
+@keyframes roll-out-down { to { transform: translateY(100%); opacity: 0; } } @keyframes roll-in-down { from { transform: translateY(-100%); opacity: 0; } }
+.tab .badge { display: inline-block; transition: transform 240ms, opacity 240ms; }
+.tab .badge.vanishing { transform: scale(0); opacity: 0; }
+.tab .badge.bump { animation: badge-bump 420ms ease-out; }
+@keyframes badge-bump { 0% { transform: scale(1); } 40% { transform: scale(1.35); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .hold-bubble, .decide.confirmed, .decide.refused, .card.arriving, .card.next-up, .tab .badge.bump, .roll > span { animation: none !important; } .card.leaving, .tab .badge { transition: none; } }
+.empty { padding: 50px 20px; text-align: center; color: var(--faint); }
+.empty b { display: block; margin-bottom: 6px; font-size: 18px; color: var(--muted); }
+
+.feed-item { display: grid; grid-template-columns: 8px 1fr auto; gap: 12px; align-items: center; padding: 10px 12px; margin-bottom: 6px; border-radius: 10px; background: var(--panel-raised); border: 1px solid var(--line); animation: arrive 0.5s ease-out; }
+@keyframes arrive { from { transform: translateY(-6px); opacity: 0; } to { transform: none; opacity: 1; } }
+.dot { width: 8px; height: 8px; border-radius: 50%; }
+.feed-item .tool { font-size: 14px; }
+.feed-item .meta { display: block; }
+.chip { padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
+.chip.allow { color: var(--allow); background: var(--allow-dim); } .chip.block { color: var(--block); background: var(--block-dim); } .chip.pending, .chip.delayed { color: var(--pending-text); background: var(--pending-dim); }
+.mini-scores { font: 11px var(--mono); color: var(--faint); }
+
+.section { padding: 4px 4px 18px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+.section:last-child { border-bottom: 0; }
+.section h3 { margin: 0 0 12px; font-size: 12px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+.knob-row { margin-bottom: 14px; }
+.knob-row label { display: flex; justify-content: space-between; font-size: 13px; }
+.knob-row label b { font: 700 13px var(--mono); }
+.knob-row label b.changed { color: var(--accent); }
+input[type=range] { width: 100%; margin-top: 6px; accent-color: var(--accent); }
+.impact { display: flex; height: 14px; border-radius: 99px; overflow: hidden; background: var(--track); margin: 6px 0 8px; }
+.impact div { transition: width 0.25s; }
+.impact-legend { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+.impact-legend b { font-variant-numeric: tabular-nums; }
+.knob-actions { display: flex; gap: 8px; margin-top: 12px; }
+.primary { flex: 1; padding: 11px; border-radius: 10px; border: 0; background: var(--accent); color: var(--on-accent); font-weight: 800; }
+.primary:disabled { opacity: 0.4; cursor: not-allowed; }
+.ghost, .primary { cursor: pointer; transition: border-color 120ms, color 120ms, background 120ms, transform 60ms; }
+.ghost:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+.primary:hover:not(:disabled) { filter: brightness(1.1); }
+.ghost:active:not(:disabled), .primary:active:not(:disabled) { transform: translateY(1px) scale(0.98); filter: brightness(0.9); }
+.ghost:disabled { opacity: 0.4; cursor: not-allowed; }
+.ghost.copied, .ghost.copied:hover { border-color: var(--allow); color: var(--allow); }
+.hash-field { font: 12px var(--mono); word-break: break-all; }
+.signer-line { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 6px 0; font-size: 13px; color: var(--muted); }
+.signer-line b { color: var(--text); font-weight: 700; }
+.signer-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.actor-form { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.actor-form input { flex: 1 1 120px; min-width: 100px; background: var(--field); color: var(--text); border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px 8px; font: 12px var(--mono); }
+.actor-form select, .wallet-dialog textarea { background: var(--field); color: var(--text); border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px 8px; font: 12px var(--mono); }
+.wallet-dialog textarea { padding: 10px 12px; line-height: 1.5; }
+.wallet-dialog input[type=number] { width: 64px; background: var(--field); color: var(--text); border: 1px solid var(--line-strong); border-radius: 8px; padding: 6px 8px; font: 12px var(--mono); }
+.wallet-dialog { max-width: 680px; width: calc(100% - 32px); background: var(--panel-raised); color: var(--text); border: 1px solid var(--line-strong); border-radius: 14px; padding: 18px; }
+.wallet-dialog::backdrop { background: var(--backdrop); }
+.wallet-dialog h3 { margin: 0 0 8px; font-size: 14px; }
+.wallet-dialog h4 { margin: 14px 0 4px; font-size: 11px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.signing-summary { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 13px; color: var(--muted); }
+.signing-summary b { color: var(--text); font-weight: 600; word-break: break-all; }
+.signing-summary b.allow-text { color: var(--allow); }
+.signing-summary b.block-text { color: var(--block); }
+.wallet-dialog .allow-text { color: var(--allow); }
+.wallet-dialog .block-text { color: var(--block); }
+.full-arguments { font: 12px var(--mono); color: var(--text); white-space: pre-wrap; word-break: break-all; max-height: 240px; overflow: auto; padding: 10px 12px; line-height: 1.5; border: 1px solid var(--line-strong); border-radius: 8px; margin: 6px 0; }
+.wallet-dialog .signer-backup { margin: 10px 0; }
+.wallet-dialog textarea { display: block; width: 100%; min-height: 80px; margin: 10px 0 6px; box-sizing: border-box; }
+.signer-backup { white-space: pre-wrap; word-break: break-all; font: 12px var(--mono); background: var(--field); border: 1px solid var(--pending); border-radius: 10px; padding: 12px 14px; line-height: 1.5; color: var(--pending-text); }
+#history-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 0 0 10px; font-size: 13px; color: var(--muted); }
+#history-filters select, #history-filters input[type=number] { background: var(--field); color: var(--text); border: 1px solid var(--line-strong); border-radius: 8px; padding: 4px 6px; font: 13px var(--mono); }
+#history-filters input[type=number] { width: 72px; }
+.history-row { display: grid; grid-template-columns: 70px 1fr auto; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
+.history-row .numbers { font: 12px var(--mono); color: var(--muted); }
+.history-row.changes { background: var(--accent-dim); }
+.summary { margin: 8px 0; padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--accent-dim); border-radius: 8px; font-size: 14px; }
+.summary-label { display: block; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 2px; }
+.operator { display: grid; grid-template-columns: 10px 1fr auto; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px dashed var(--line); font-size: 14px; }
+.operator:last-child { border-bottom: 0; }
+.operator .dot { background: var(--faint); } .operator .dot.online { background: var(--allow); box-shadow: 0 0 8px var(--allow); }
+.operator .numbers { font: 12px var(--mono); color: var(--muted); text-align: right; }
+.agreement { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.agreement b { color: var(--text); font-size: 20px; }
+.edition-feature { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 8px 0; border-bottom: 1px dashed var(--line); font-size: 14px; }
+.edition-feature .meta { grid-column: 1 / -1; }
+.edition-tag { font: 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; }
+.edition-tag.on { color: var(--allow); border-color: var(--allow); }
+.topic { margin: 0 0 6px; padding: 8px 10px; border-radius: 8px; background: var(--panel-raised); font-size: 12.5px; color: var(--code-text); }
+#toast { position: fixed; right: 26px; bottom: 26px; max-width: 520px; padding: 14px 18px; border-radius: 12px; background: var(--panel-raised); border: 1px solid var(--line-strong); box-shadow: 0 20px 50px var(--shadow); font-size: 14px; transition: opacity 0.3s, transform 0.3s; }
+#toast.error { border-color: var(--block); }
+#toast.hidden-toast { opacity: 0; transform: translateY(10px); pointer-events: none; }
+.keys { font-size: 12px; color: var(--faint); }
+kbd { padding: 1px 6px; border-radius: 5px; border: 1px solid var(--line-strong); font: 11px var(--mono); color: var(--muted); }
+/* The look toggle: a sun on the light look, a moon on the dark one. A click spins the rays away, slides the
+   crescent in and pops the button; a viewer who asks for reduced motion gets the switch without the motion. */
+.theme-toggle { flex: none; display: inline-grid; place-items: center; width: 38px; height: 38px; padding: 0; border-radius: 50%; border: 1px solid var(--line-strong); background: transparent; color: var(--pending); transition: border-color 120ms, background 120ms; }
+.theme-toggle:hover { border-color: var(--accent); background: var(--accent-dim); }
+.theme-toggle svg { width: 20px; height: 20px; overflow: visible; transition: transform 600ms cubic-bezier(0.4, 0, 0.2, 1); }
+.theme-toggle .sun-core, .theme-toggle .sun-rays { transform-box: fill-box; transform-origin: center; transition: transform 600ms cubic-bezier(0.4, 0, 0.2, 1), opacity 350ms; }
+.theme-toggle .moon-bite { transition: transform 600ms cubic-bezier(0.4, 0, 0.2, 1); }
+.theme-toggle.is-dark svg { transform: rotate(-30deg); }
+.theme-toggle.is-dark .sun-core { transform: scale(1.7); }
+.theme-toggle.is-dark .moon-bite { transform: translate(-10px, 4px); }
+.theme-toggle.is-dark .sun-rays { transform: rotate(90deg) scale(0.3); opacity: 0; }
+.theme-toggle.popping { animation: theme-pop 450ms ease-out; }
+@keyframes theme-pop { 0% { transform: scale(1); } 35% { transform: scale(0.78); } 70% { transform: scale(1.12); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .theme-toggle svg, .theme-toggle .sun-core, .theme-toggle .sun-rays, .theme-toggle .moon-bite { transition: none; } .theme-toggle.popping { animation: none; } }
+</style>
+</head>
+<body>
+<div id="login">
+  <div class="login-card">
+    <svg width="54" height="54" viewBox="0 0 54 54" aria-hidden="true"><rect x="1" y="1" width="52" height="52" rx="14" style="fill: var(--panel-raised); stroke: var(--allow)" stroke-width="2"/><circle cx="27" cy="27" r="12" fill="none" style="stroke: var(--allow)" stroke-width="4"/><rect x="25" y="9" width="4" height="36" rx="2" style="fill: var(--accent)"/></svg>
+    <h1>gate0 ops room</h1>
+    <p>Paste a reviewer or admin token. It stays in this browser tab only.</p>
+    <input id="token-input" type="password" placeholder="g0_…" autocomplete="off" spellcheck="false">
+    <button id="connect-button">Connect</button>
+    <button id="company-login-button" class="ghost hidden" style="width:100%;margin-top:10px">Sign in with company login</button>
+    <div class="login-error" id="login-error"></div>
+  </div>
+</div>
+
+<div id="app" class="hidden">
+  <div>
+    <header>
+      <div class="brand"><svg width="30" height="30" viewBox="0 0 54 54" aria-hidden="true"><circle cx="27" cy="27" r="14" fill="none" stroke="currentColor" stroke-width="5"/><rect x="24" y="6" width="6" height="42" rx="3" style="fill: var(--accent)"/></svg>gate0 <small id="account-name"></small></div>
+      <div class="mode-label" id="mode-label">AUTO</div>
+      <div class="spacer"></div>
+      <div class="review-all-switch" id="review-all-switch" title="">
+        <div class="track"><div class="knob"></div></div>
+        <div><strong>REVIEW ALL</strong><span id="review-all-hint">every action to a human</span></div>
+      </div>
+      <div class="identity"><b id="operator-name"></b><br><span id="operator-scopes"></span></div>
+      <div class="connection" id="connection" title="live updates"></div>
+      <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Dark look" aria-pressed="false" title="Switch to the dark look"><svg viewBox="0 0 24 24" aria-hidden="true"><mask id="moon-bite"><rect x="-4" y="-4" width="32" height="32" fill="#fff"/><circle class="moon-bite" cx="27" cy="5" r="7" fill="#000"/></mask><g mask="url(#moon-bite)"><circle class="sun-core" cx="12" cy="12" r="5" fill="currentColor"/></g><g class="sun-rays" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></g></svg></button>
+      <button class="ghost" id="sound-button" title="alert sound">🔔 on</button>
+      <button class="ghost" id="logout-button">Sign out</button>
+    </header>
+    <div id="alert" class="hidden"><span>⚠</span><span id="alert-text"></span><span class="spacer"></span><button class="ghost" id="alert-dismiss" style="color:var(--on-block);border-color:var(--on-block)">Dismiss</button></div>
+    <div class="counters">
+      <div class="counter allow"><label>Passed</label><div class="value" id="count-passed">–</div><div class="sub">last 24 h</div></div>
+      <div class="counter block"><label>Blocked</label><div class="value" id="count-blocked">–</div><div class="sub">last 24 h</div></div>
+      <div class="counter pending"><label>Pending</label><div class="value" id="count-pending">–</div><div class="sub">waiting for a human</div></div>
+      <div class="counter"><label>Average wait</label><div class="value" id="count-wait">–</div><div class="sub">human decisions</div></div>
+      <div class="counter"><label>Samples flagged</label><div class="value" id="count-samples">–</div><div class="sub" id="count-samples-sub">of reviewed auto-passes</div></div>
+    </div>
+  </div>
+
+  <main>
+    <section class="column">
+      <div class="column-head">
+        <h2>Review queue</h2>
+        <div class="tabs" id="lane-tabs">
+          <button class="tab active" data-lane="mine">Mine<span class="badge hidden"></span></button>
+          <button class="tab" data-lane="shared">Shared<span class="badge hidden"></span></button>
+          <button class="tab" data-lane="samples">Samples<span class="badge hidden"></span></button>
+          <button class="tab" data-lane="pending">All<span class="badge hidden"></span></button>
+        </div>
+      </div>
+      <div class="column-body" id="queue"></div>
+      <div class="column-head keys"><span><kbd>↑</kbd><kbd>↓</kbd> select · hold <kbd>A</kbd> approve · hold <kbd>B</kbd> block · or hold a button</span></div>
+    </section>
+
+    <section class="column">
+      <div class="column-head">
+        <div class="tabs" id="feed-tabs"><button class="tab active" data-view="feed">Live feed</button><button class="tab" data-view="history">History</button></div>
+        <span class="spacer"></span><span class="meta" id="feed-count"></span>
+      </div>
+      <div class="column-body" id="feed"></div>
+      <div class="column-body hidden" id="history">
+        <div id="history-filters">
+          <select id="history-score"><option value="risk">risk</option><option value="approve">approved-like</option><option value="block">blocked-like</option></select>
+          <select id="history-comparison"><option value="ge">≥</option><option value="lt">&lt;</option></select>
+          <input id="history-value" type="number" min="0" max="1" step="0.05" placeholder="any">
+          <label><input id="history-changed" type="checkbox"> only calls the knobs change</label>
+        </div>
+        <div id="history-list"></div>
+      </div>
+    </section>
+
+    <section class="column">
+      <div class="column-head"><h2>Policy &amp; team</h2></div>
+      <div class="column-body">
+        <div class="section">
+          <h3>Thresholds</h3>
+          <div id="knobs"></div>
+          <div class="impact" id="impact"><div id="impact-allow" style="background:var(--allow)"></div><div id="impact-pending" style="background:var(--pending)"></div><div id="impact-block" style="background:var(--block)"></div></div>
+          <div class="impact-legend"><span>auto-pass <b id="impact-allow-text">–</b></span><span>queue <b id="impact-pending-text">–</b></span><span>auto-block <b id="impact-block-text">–</b></span></div>
+          <div class="meta" id="impact-note">from recent history</div>
+          <div class="knob-actions"><button class="ghost" id="knobs-reset">Reset</button><button class="primary" id="knobs-apply" disabled>Apply thresholds</button></div>
+        </div>
+        <div class="section">
+          <h3>Operators</h3>
+          <div id="operators"></div>
+          <div class="agreement" id="agreement"></div>
+        </div>
+        <div class="section">
+          <h3>Actors</h3>
+          <div id="actors"></div>
+        </div>
+        <div class="section">
+          <h3>Keys &amp; signers</h3>
+          <div id="signers"></div>
+        </div>
+        <div class="section">
+          <h3>Risk signals</h3>
+          <div id="topics"></div>
+        </div>
+        <div class="section">
+          <h3>Edition</h3>
+          <div id="edition"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="toast" class="hidden-toast"></div>
+
+<script>
+"use strict";
+const HOLD_TO_CONFIRM_MS = 800;
+const QUICK_CLICKS_MS = 500;
+const BUBBLE_MS = 2200;
+const CONFIRM_MS = 600;
+const LEAVE_MS = 450;
+const ARM_AFTER_HAND_OFF_MS = 900;
+const ROLL_MS = 320;
+const REDUCED_MOTION = window.matchMedia("(prefers-reduced-motion: reduce)");
+const QUEUE_GROWTH_ALERT = { items: 5, windowMs: 60000 };
+const KNOBS = [
+  { field: "allow_when_pattern_at_or_above", label: "pattern ≥ to auto-pass" },
+  { field: "block_when_pattern_at_or_below", label: "pattern ≤ to auto-block" },
+  { field: "delay_when_risk_at_or_above", label: "risk ≥ medium: delayed" },
+  { field: "ask_a_human_when_risk_at_or_above", label: "risk ≥ high: always a person" },
+];
+const HIGH_RISK_ALERT_GAP_MS = 5000;
+const RISK_LEVEL_CHIP = { high: "block", medium: "pending", low: "allow" };
+const state = { token: "", session: null, policy: null, lane: "mine", queue: [], feed: new Map(), selectedActionId: null, history: [], draft: {}, pendingTimeline: [], lastAlertMs: 0, soundOn: true, announcedDelays: new Set(), holdTimer: null, laneCounts: {}, handOff: false, holding: false, renderDeferred: false, renderedIds: null, nextUpId: null };
+const byId = (id) => document.getElementById(id);
+const THEME_BACKGROUNDS = { light: "#fbf7f2", dark: "#2e3440" };
+const POP_MS = 450;
+const SYSTEM_PREFERS_DARK = window.matchMedia("(prefers-color-scheme: dark)");
+let themeOverride = null;
+
+// The panel's look: the system's setting at load and whenever it changes, which the stylesheet follows by
+// itself; the sun/moon toggle sets data-theme until then. Nothing is stored.
+function applyTheme() {
+  if (themeOverride) document.documentElement.dataset.theme = themeOverride; else delete document.documentElement.dataset.theme;
+  const isDark = themeOverride ? themeOverride === "dark" : SYSTEM_PREFERS_DARK.matches;
+  document.querySelector('meta[name="theme-color"]').setAttribute("content", THEME_BACKGROUNDS[isDark ? "dark" : "light"]);
+  const toggle = byId("theme-toggle");
+  toggle.classList.toggle("is-dark", isDark);
+  toggle.setAttribute("aria-pressed", String(isDark));
+  toggle.title = isDark ? "Switch to the light look" : "Switch to the dark look";
+}
+
+function toggleTheme() {
+  const toggle = byId("theme-toggle");
+  themeOverride = toggle.classList.contains("is-dark") ? "light" : "dark";
+  applyTheme();
+  toggle.classList.remove("popping");
+  void toggle.offsetWidth;
+  toggle.classList.add("popping");
+  setTimeout(() => toggle.classList.remove("popping"), POP_MS);
+}
+
+// *SECURITY*  -  Attacker-written text is shown inert, and invisible or direction-changing characters become visible markers,
+// so a payload cannot hide or reorder what the operator reads.
+const HIDDEN_CHARACTERS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F­͏؜ᅟᅠ឴឵᠋-᠏​-‏‪-‮⁠-⁯ㅤ︀-️﻿ﾠ￰-￸\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}\u{E0000}-\u{E0FFF}\uD800-\uDFFF]/gu;
+function makeVisible(text) { return String(text).replace(HIDDEN_CHARACTERS, (character) => "⟦U+" + character.codePointAt(0).toString(16).toUpperCase().padStart(4, "0") + "⟧"); }
+
+const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+// A count rolls to its new value: up when it grows, down when it shrinks.
+function setRollingNumber(element, value) {
+  const text = String(value);
+  const previous = element.dataset.value;
+  element.dataset.value = text;
+  if (previous === text) return;
+  if (previous === undefined || previous === "" || REDUCED_MOTION.matches) { element.textContent = text; return; }
+  const roll = createElement("span", "roll " + (Number(text) > Number(previous) ? "up" : "down"));
+  roll.append(createElement("span", "roll-old", previous), createElement("span", "roll-new", text));
+  element.replaceChildren(roll);
+  setTimeout(() => { if (element.dataset.value === text) element.textContent = text; }, ROLL_MS);
+}
+
+function playOnce(element, className) {
+  element.classList.remove(className);
+  void element.offsetWidth;
+  element.classList.add(className);
+  element.addEventListener("animationend", () => element.classList.remove(className), { once: true });
+}
+
+function createElement(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined && text !== null) element.textContent = makeVisible(text);
+  return element;
+}
+
+function showToast(message, isError) {
+  const toast = byId("toast");
+  toast.textContent = message;
+  toast.className = isError ? "error" : "";
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => { toast.className = "hidden-toast"; }, isError ? 7000 : 3000);
+}
+
+async function callOperation(operation, argumentsObject) {
+  const response = await fetch("/v1/admin/" + operation, { method: "POST", headers: { "Authorization": "Bearer " + state.token, "Content-Type": "application/json" }, body: JSON.stringify(argumentsObject || {}) });
+  const answer = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error((answer.error || ("HTTP " + response.status)) + (answer.fix ? " — " + answer.fix : ""));
+  return answer;
+}
+
+function isAdmin() { return state.session && state.session.scopes.includes("admin"); }
+function formatPercent(fraction) { return (fraction * 100).toFixed(0) + "%"; }
+function formatDuration(milliseconds) {
+  if (milliseconds === null || milliseconds === undefined) return "–";
+  const seconds = Math.round(milliseconds / 1000);
+  if (seconds < 60) return seconds + "s";
+  if (seconds < 3600) return Math.floor(seconds / 60) + "m " + String(seconds % 60).padStart(2, "0") + "s";
+  return Math.floor(seconds / 3600) + "h " + Math.floor((seconds % 3600) / 60) + "m";
+}
+function formatClock(milliseconds) { return new Date(milliseconds).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }); }
+
+function decideWithThresholds(scores, thresholds) {
+  if (scores.pattern <= thresholds.block_when_pattern_at_or_below) return "block";
+  if (scores.risk >= thresholds.ask_a_human_when_risk_at_or_above) return "pending";
+  if (scores.pattern >= thresholds.allow_when_pattern_at_or_above) return "allow";
+  return "pending";
+}
+
+function renderScoreBars(container, scores) {
+  const grid = createElement("div", "scores");
+  const policy = state.policy || {};
+  const rows = [
+    ["pattern", scores.pattern, scores.pattern >= (policy.allow_when_pattern_at_or_above ?? 0.9) ? "var(--allow)" : scores.pattern <= (policy.block_when_pattern_at_or_below ?? 0.2) ? "var(--block)" : "var(--pending)"],
+    ["risk · " + (scores.risk_level || ""), scores.risk, "var(--" + (RISK_LEVEL_CHIP[scores.risk_level] || "pending") + ")"],
+  ];
+  for (const [name, value, color] of rows) {
+    const score = createElement("div", "score");
+    const label = createElement("label");
+    label.append(createElement("span", "", name), createElement("span", "", value.toFixed(2)));
+    const bar = createElement("div", "bar");
+    const fill = createElement("div", "fill");
+    fill.style.width = Math.max(2, value * 100) + "%";
+    fill.style.background = color;
+    bar.append(fill);
+    score.append(label, bar);
+    grid.append(score);
+  }
+  container.append(grid);
+}
+
+// *SECURITY*  -  The card shows the body's exact text, laid out a field per line and never parsed and printed again, so a
+// large integer or a repeated key reads as the executor will run it. The context is shown apart, as untrusted.
+function renderActionBody(container, bodyText) {
+  let members = null;
+  try { members = readTopLevelMembers(new TextEncoder().encode(bodyText)); } catch (error) { members = null; }
+  if (!members) { container.append(createElement("pre", "body-block", bodyText)); return; }
+  const decoder = new TextDecoder();
+  const shown = members.filter((member) => member.key !== "\"context\"").map((member) => member.key + ":" + decoder.decode(member.value));
+  container.append(createElement("pre", "body-block", layOutExactJson("{" + shown.join(",") + "}")));
+  const context = members.find((member) => member.key === "\"context\"");
+  if (context) {
+    const contextText = decoder.decode(context.value);
+    let shownContext = layOutExactJson(contextText);
+    try { const parsed = JSON.parse(contextText); if (typeof parsed === "string") shownContext = parsed; } catch (error) { shownContext = contextText; }
+    container.append(createElement("div", "context-label", "context · untrusted"));
+    container.append(createElement("pre", "body-block", shownContext));
+  }
+}
+
+function renderSessionTrail(container, trail) {
+  if (!trail || trail.length === 0) return;
+  container.append(createElement("div", "context-label", "earlier in this session · untrusted"));
+  const lines = trail.map((step, index) => (index + 1) + ". " + step.tool + " " + step.args + " → " + step.decision);
+  container.append(createElement("pre", "body-block", lines.join("\n")));
+}
+
+// While a hold or a hand-off plays, the cards are not rebuilt under the operator's pointer; the render waits for its end.
+function renderQueue() {
+  if (state.handOff || state.holding) { state.renderDeferred = true; return; }
+  const queue = byId("queue");
+  const previousIds = state.renderedIds;
+  state.renderedIds = new Set(state.queue.map((action) => action.action_id));
+  queue.replaceChildren();
+  if (state.queue.length === 0) {
+    const empty = createElement("div", "empty");
+    empty.append(createElement("b", "", state.lane === "samples" ? "No samples to review" : "Queue clear"), createElement("span", "", state.lane === "mine" ? "New items are assigned to the online operator with the fewest open items." : "Nothing waiting here."));
+    queue.append(empty);
+    return;
+  }
+  if (!state.queue.some((action) => action.action_id === state.selectedActionId)) state.selectedActionId = state.queue[0].action_id;
+  const now = Date.now();
+  for (const action of state.queue) {
+    const isArriving = previousIds && !previousIds.has(action.action_id) && !REDUCED_MOTION.matches;
+    const card = createElement("div", "card" + (action.action_id === state.selectedActionId ? " selected" : "") + (isArriving ? " arriving" : "") + (action.action_id === state.nextUpId ? " next-up" : ""));
+    card.dataset.actionId = String(action.action_id);
+    card.tabIndex = 0;
+    card.addEventListener("click", () => { state.selectedActionId = action.action_id; renderQueue(); });
+    const top = createElement("div", "card-top");
+    top.append(createElement("span", "tool", action.tool || "(unnamed tool)"));
+    top.append(createElement("span", "meta", "#" + action.action_id + (action.actor ? " · " + action.actor : "") + " · " + formatDuration(now - action.created_at_ms) + " ago"));
+    if (action.scores && action.scores.risk_level) top.append(createElement("span", "chip " + RISK_LEVEL_CHIP[action.scores.risk_level], action.scores.risk_level + " risk"));
+    if (state.lane === "samples" && action.decision === "delayed") {
+      top.append(createElement("span", "chip pending", "delayed"));
+      const runsAt = createElement("span", "deadline");
+      runsAt.dataset.deadlineMs = String(action.delayed_until_ms);
+      runsAt.dataset.kind = "delay";
+      top.append(runsAt);
+    } else if (state.lane === "samples") {
+      top.append(createElement("span", "chip " + action.decision, action.decision === "block" ? "auto-blocked" : "auto-passed"));
+    } else if (action.review_deadline_ms) {
+      const deadline = createElement("span", "deadline");
+      deadline.dataset.deadlineMs = String(action.review_deadline_ms);
+      top.append(deadline);
+    }
+    card.append(top);
+    if (action.scores) renderScoreBars(card, action.scores);
+    if (action.summary) {
+      const summary = createElement("div", "summary");
+      summary.append(createElement("span", "summary-label", "generated description · may be wrong"), createElement("span", "", action.summary));
+      card.append(summary);
+    }
+    renderActionBody(card, action.body);
+    renderSessionTrail(card, action.session_trail);
+    const buttons = createElement("div", "actions");
+    // A delayed action can run at its time unless someone blocks it; releasing it early lets the actor's executor run it at its
+    // next try of the same call, once as many operators as the actor needs have released it.
+    const approveLabel = action.decision === "delayed" ? "RELEASE EARLY" : "APPROVE";
+    for (const verdict of ["approve", "block"]) {
+      const button = createElement("button", "decide " + verdict, verdict === "approve" ? approveLabel : "BLOCK");
+      button.dataset.verdict = verdict;
+      button.dataset.label = verdict === "approve" ? approveLabel : "BLOCK";
+      button.append(createElement("span", "hold", button.dataset.label));
+      attachHoldToDecide(button, action.action_id, verdict);
+      buttons.append(button);
+    }
+    card.append(buttons);
+    queue.append(card);
+  }
+  state.nextUpId = null;
+  updateDeadlines();
+}
+
+function updateDeadlines() {
+  const now = Date.now();
+  document.querySelectorAll(".deadline[data-deadline-ms]").forEach((deadline) => {
+    const remaining = Number(deadline.dataset.deadlineMs) - now;
+    if (deadline.dataset.kind === "delay") deadline.textContent = remaining > 0 ? "can run in " + formatDuration(remaining) : "can run now";
+    else deadline.textContent = remaining > 0 ? formatDuration(remaining) + " left" : "deadline passed";
+    deadline.classList.toggle("urgent", remaining < 60000);
+  });
+}
+
+function setButtonLabel(button, label) { button.firstChild.nodeValue = label; }
+
+function setHoldProgress(button, progress) { button.querySelector(".hold").style.setProperty("--progress", (progress * 100) + "%"); }
+
+function drainHold(button) {
+  button.classList.add("draining");
+  setHoldProgress(button, 0);
+  setTimeout(() => button.classList.remove("draining"), 240);
+}
+
+function canStartHold() { return !state.handOff && !byId("queue").classList.contains("arming"); }
+
+// Fills the button over HOLD_TO_CONFIRM_MS and calls done when full; the returned stop drains it and ends the hold early.
+function runHold(button, done) {
+  const started = performance.now();
+  let frame = 0;
+  state.holding = true;
+  const animate = () => {
+    const progress = Math.min(1, (performance.now() - started) / HOLD_TO_CONFIRM_MS);
+    setHoldProgress(button, progress);
+    if (progress >= 1) { frame = 0; state.holding = false; done(); return; }
+    frame = requestAnimationFrame(animate);
+  };
+  frame = requestAnimationFrame(animate);
+  return () => {
+    if (!frame) return false;
+    cancelAnimationFrame(frame);
+    frame = 0;
+    state.holding = false;
+    drainHold(button);
+    if (state.renderDeferred) { state.renderDeferred = false; renderQueue(); }
+    return true;
+  };
+}
+
+// The bubble sits just above the button, so it is in view whenever the button is.
+function showButtonBubble(button, text, isWarning) {
+  const actions = button.parentElement;
+  actions.querySelector(".hold-bubble")?.remove();
+  const bubble = createElement("div", "hold-bubble" + (isWarning ? " warning" : ""), text);
+  bubble.style.left = (button.offsetLeft + button.offsetWidth / 2) + "px";
+  bubble.style.maxWidth = button.offsetWidth + "px";
+  actions.append(bubble);
+  setTimeout(() => bubble.remove(), BUBBLE_MS);
+  if (isWarning) playOnce(button, "refused");
+}
+
+// *SECURITY*  -  A decision needs the button held until it is full: a click, a double-click or a press that slides off the
+// button sends nothing. The pointer is not captured, so leaving the button ends the hold.
+function attachHoldToDecide(button, actionId, verdict) {
+  let hold = null;
+  let lastShortPress = 0;
+  const end = (event) => {
+    if (!hold || event.pointerId !== hold.pointerId) return false;
+    const stopped = hold.stop();
+    hold = null;
+    return stopped;
+  };
+  button.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || hold || !canStartHold()) return;
+    event.preventDefault();
+    if (button.hasPointerCapture(event.pointerId)) button.releasePointerCapture(event.pointerId);
+    hold = { pointerId: event.pointerId, stop: runHold(button, () => { hold = null; submitVerdict(actionId, verdict); }) };
+  });
+  button.addEventListener("pointerup", (event) => {
+    if (!end(event)) return;
+    const now = performance.now();
+    const isQuickSecond = now - lastShortPress < QUICK_CLICKS_MS;
+    lastShortPress = now;
+    showButtonBubble(button, isQuickSecond ? "You must hold the click or tap to confirm." : "Hold to " + verdict + ".", isQuickSecond);
+  });
+  button.addEventListener("pointerleave", end);
+  button.addEventListener("pointercancel", end);
+  button.addEventListener("pointermove", (event) => {
+    if (!hold || event.pointerId !== hold.pointerId) return;
+    const rect = button.getBoundingClientRect();
+    if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) end(event);
+  });
+  button.addEventListener("click", (event) => event.stopPropagation());
+  button.addEventListener("contextmenu", (event) => event.preventDefault());
+}
+
+async function submitVerdict(actionId, verdict) {
+  const card = byId("queue").querySelector('.card[data-action-id="' + actionId + '"]');
+  const button = card ? card.querySelector(".decide." + verdict) : null;
+  if (!card || !button) return;
+  if (state.handOff || byId("queue").classList.contains("arming") || card.classList.contains("deciding")) { drainHold(button); return; }
+  card.classList.add("deciding");
+  button.classList.add("sending");
+  setButtonLabel(button, "SENDING…");
+  try {
+    const action = state.queue.find((candidate) => candidate.action_id === actionId);
+    // RELEASE EARLY is a signed decision like APPROVE; every other verdict in the samples lane only teaches the scorer.
+    const isEarlyRelease = verdict === "approve" && action && action.decision === "delayed";
+    const operation = state.lane === "samples" && isEarlyRelease === false ? "review_sample" : "decide_action";
+    const request = { action_id: actionId, verdict: verdict };
+    const needsSignature = verdict === "approve" && operation === "decide_action" && action && (action.decision === "pending" || action.decision === "delayed");
+    if (needsSignature) Object.assign(request, await signApproval(action));
+    const answer = await callOperation(operation, request);
+    if (answer.decoy) showToast(answer.decoy.message, answer.decoy.caught === false);
+    else if (answer.note && answer.note !== "decided") showToast("#" + actionId + ": " + answer.note);
+    await playHandOff(card, button, verdict, actionId);
+  } catch (error) {
+    card.classList.remove("deciding");
+    button.classList.remove("sending");
+    setButtonLabel(button, button.dataset.label);
+    drainHold(button);
+    playOnce(button, "refused");
+    showToast(error.message, true);
+  }
+  await refreshQueue();
+  refreshStats();
+}
+
+// The hand-off: the outcome on the button for CONFIRM_MS, the card out to the left, the next card highlighted,
+// and every decide button held off for ARM_AFTER_HAND_OFF_MS, so a hold still going cannot land on a card not yet seen.
+async function playHandOff(card, button, verdict, actionId) {
+  state.handOff = true;
+  try {
+    button.classList.remove("sending");
+    button.classList.add("confirmed");
+    setButtonLabel(button, verdict === "approve" ? "✓ APPROVED" : "✕ BLOCKED");
+    await wait(REDUCED_MOTION.matches ? 300 : CONFIRM_MS);
+    if (!REDUCED_MOTION.matches) {
+      card.style.height = card.offsetHeight + "px";
+      void card.offsetHeight;
+      card.classList.add("leaving");
+      await wait(LEAVE_MS);
+    }
+  } finally { state.handOff = false; }
+  state.queue = state.queue.filter((action) => action.action_id !== actionId);
+  state.queueSignature = composeQueueSignature(state.lane, state.queue);
+  state.laneCounts[state.lane] = state.queue.length;
+  renderLaneBadges();
+  if (state.queue.length > 0) {
+    if (!state.queue.some((action) => action.action_id === state.selectedActionId)) state.selectedActionId = state.queue[0].action_id;
+    state.nextUpId = state.selectedActionId;
+  }
+  state.renderDeferred = false;
+  renderQueue();
+  const queue = byId("queue");
+  queue.classList.add("arming");
+  setTimeout(() => queue.classList.remove("arming"), ARM_AFTER_HAND_OFF_MS);
+}
+
+function composeQueueSignature(lane, actions) { return lane + ":" + actions.map((action) => action.action_id + action.decision + (action.assigned_operator_id || "")).join(","); }
+
+async function refreshQueue() {
+  try {
+    const answer = await callOperation("list_queue", { lane: state.lane, limit: 200 });
+    const signature = composeQueueSignature(state.lane, answer.actions);
+    state.laneCounts[state.lane] = answer.actions.length;
+    if (signature !== state.queueSignature || state.renderDeferred) { state.queue = answer.actions; state.queueSignature = signature; state.renderDeferred = false; renderQueue(); }
+    renderLaneBadges();
+  } catch (error) { showToast(error.message, true); }
+}
+
+async function refreshLaneCounts() {
+  for (const lane of ["mine", "shared", "samples"]) {
+    try { state.laneCounts[lane] = (await callOperation("list_queue", { lane: lane, limit: 200 })).actions.length; } catch (error) { return; }
+  }
+  renderLaneBadges();
+}
+
+// A lane's badge rolls to its count, bumps when an action arrives, and shrinks away at zero.
+function renderLaneBadges() {
+  for (const tab of byId("lane-tabs").children) {
+    const badge = tab.querySelector(".badge");
+    const count = state.laneCounts[tab.dataset.lane] || 0;
+    const isShown = !badge.classList.contains("hidden");
+    if (count > 0 && tab.dataset.lane !== "pending") {
+      const previous = Number(badge.dataset.value || 0);
+      badge.classList.remove("vanishing");
+      if (!isShown) { delete badge.dataset.value; badge.classList.remove("hidden"); }
+      setRollingNumber(badge, count);
+      if (count > previous && !REDUCED_MOTION.matches) playOnce(badge, "bump");
+    } else if (isShown && !badge.classList.contains("vanishing")) {
+      badge.classList.add("vanishing");
+      setTimeout(() => { if (badge.classList.contains("vanishing")) { badge.classList.add("hidden"); badge.classList.remove("vanishing"); delete badge.dataset.value; badge.textContent = ""; } }, 260);
+    }
+  }
+}
+
+function renderFeed() {
+  const feed = byId("feed");
+  feed.replaceChildren();
+  const items = Array.from(state.feed.values()).sort((first, second) => second.created_at_ms - first.created_at_ms).slice(0, 150);
+  for (const action of items) {
+    const row = createElement("div", "feed-item");
+    const dot = createElement("span", "dot");
+    dot.style.background = "var(--" + (action.decision === "delayed" ? "pending" : action.decision) + ")";
+    const middle = createElement("div");
+    middle.append(createElement("span", "tool", action.tool || "(unnamed tool)"));
+    const scores = action.scores ? "pattern " + action.scores.pattern.toFixed(2) + " · risk " + action.scores.risk.toFixed(2) : "not scored";
+    middle.append(createElement("span", "meta", formatClock(action.created_at_ms) + " · " + (action.decided_by || "scoring") + " · " + scores));
+    row.append(dot, middle, createElement("span", "chip " + action.decision, action.decision));
+    feed.append(row);
+  }
+  if (state.feedView !== "history") byId("feed-count").textContent = items.length ? items.length + " recent" : "";
+  if (!items.length) { const empty = createElement("div", "empty"); empty.append(createElement("b", "", "Waiting for actions"), createElement("span", "", "Every scored action appears here live.")); feed.append(empty); }
+}
+
+function renderPolicy() {
+  const policy = state.policy;
+  if (!policy) return;
+  const isReviewEverything = policy.incoming_actions_go_to === "human";
+  document.body.classList.toggle("review-all", isReviewEverything);
+  byId("mode-label").textContent = isReviewEverything ? "REVIEW ALL" : "AUTO";
+  byId("review-all-hint").textContent = isReviewEverything ? "click: resume automatic decisions" : "click: every action to a human";
+  byId("review-all-switch").classList.toggle("disabled", !isAdmin());
+  byId("review-all-switch").title = isAdmin() ? "" : "admin only";
+  const topics = byId("topics");
+  topics.replaceChildren(...policy.risks_to_look_for.map((signal) => createElement("div", "topic", signal)));
+  renderKnobs();
+}
+
+function renderKnobs() {
+  const knobs = byId("knobs");
+  knobs.replaceChildren();
+  for (const knob of KNOBS) {
+    const value = state.draft[knob.field] ?? state.policy[knob.field];
+    const row = createElement("div", "knob-row");
+    const label = createElement("label");
+    const shown = createElement("b", value !== state.policy[knob.field] ? "changed" : "", value.toFixed(2));
+    label.append(createElement("span", "", knob.label), shown);
+    const slider = createElement("input");
+    slider.type = "range"; slider.min = "0"; slider.max = "1"; slider.step = "0.01"; slider.value = String(value);
+    slider.disabled = !isAdmin();
+    slider.addEventListener("input", () => {
+      state.draft[knob.field] = Number(slider.value);
+      shown.textContent = Number(slider.value).toFixed(2);
+      shown.className = state.draft[knob.field] !== state.policy[knob.field] ? "changed" : "";
+      renderImpact();
+    });
+    row.append(label, slider);
+    knobs.append(row);
+  }
+  renderImpact();
+}
+
+function renderImpact() {
+  const thresholds = Object.assign({}, state.policy, state.draft);
+  const scored = state.history.filter((item) => item.pattern !== null && item.pattern !== undefined);
+  const totals = { allow: 0, pending: 0, block: 0 };
+  let changedCount = 0;
+  for (const item of scored) {
+    const proposed = decideWithThresholds(item, thresholds);
+    totals[proposed] += 1;
+    if (proposed !== decideWithThresholds(item, state.policy)) changedCount += 1;
+  }
+  const count = Math.max(1, scored.length);
+  for (const decision of ["allow", "pending", "block"]) {
+    byId("impact-" + decision).style.width = (100 * totals[decision] / count) + "%";
+    byId("impact-" + decision + "-text").textContent = scored.length ? formatPercent(totals[decision] / count) : "–";
+  }
+  const hasDraft = Object.keys(state.draft).some((field) => state.draft[field] !== state.policy[field]);
+  byId("impact-note").textContent = scored.length ? "with these values, of the last " + scored.length + " scored actions" + (hasDraft ? " · " + changedCount + " would change" : "") : "no scored history yet";
+  byId("knobs-apply").disabled = !hasDraft || !isAdmin();
+  renderHistory();
+}
+
+// The history view lists every scored call with its scores, the decision it got and what the knobs on the right would decide
+// now, filtered by a score. The impact bar above it is the same comparison in percentages.
+function renderHistory() {
+  if (state.feedView !== "history") return;
+  const thresholds = Object.assign({}, state.policy, state.draft);
+  const field = byId("history-score").value;
+  const limitText = byId("history-value").value;
+  const limit = Number(limitText);
+  const onlyChanged = byId("history-changed").checked;
+  const rows = [];
+  for (const item of state.history) {
+    if (item.pattern === null || item.pattern === undefined) continue;
+    const passesFilter = limitText === "" || (byId("history-comparison").value === "ge" ? item[field] >= limit : item[field] < limit);
+    const byPolicy = decideWithThresholds(item, state.policy);
+    const withKnobs = decideWithThresholds(item, thresholds);
+    if (!passesFilter || (onlyChanged && byPolicy === withKnobs)) continue;
+    rows.push({ item, byPolicy, withKnobs });
+  }
+  const list = byId("history-list");
+  list.replaceChildren(...rows.slice(0, 300).map(({ item, byPolicy, withKnobs }) => {
+    const row = createElement("div", "history-row" + (byPolicy !== withKnobs ? " changes" : ""));
+    const middle = createElement("div");
+    middle.append(createElement("span", "tool", (item.tool || "(unnamed tool)") + (item.action_id ? " #" + item.action_id : "")));
+    middle.append(createElement("div", "numbers", "pattern " + item.pattern.toFixed(2) + " · risk " + item.risk.toFixed(2) + " · got " + item.decision + (item.decided_by ? " (" + item.decided_by + ")" : "")));
+    row.append(createElement("span", "meta", item.created_at_ms ? formatClock(item.created_at_ms) : ""), middle, createElement("span", "chip " + withKnobs, "knobs: " + withKnobs));
+    return row;
+  }));
+  byId("feed-count").textContent = rows.length + " of " + state.history.length + " calls";
+}
+
+async function applyKnobs() {
+  try {
+    const answer = await callOperation("update_policy", { changes: state.draft });
+    state.policy = answer.policy;
+    state.draft = {};
+    renderPolicy();
+    showToast("Thresholds applied and logged.");
+  } catch (error) { showToast(error.message, true); }
+}
+
+async function setReviewAll(enabled) {
+  if (!isAdmin()) { showToast("Only an admin can switch review-all.", true); return; }
+  try {
+    const answer = await callOperation("update_policy", { changes: { incoming_actions_go_to: enabled ? "human" : "gate" } });
+    state.policy = answer.policy;
+    renderPolicy();
+    showToast(enabled ? "Review-all ON: every action now waits for a human." : "Review-all OFF: automatic decisions resumed.");
+  } catch (error) { showToast(error.message, true); }
+}
+
+// Keys live in this browser's IndexedDB as non-extractable WebCrypto keys. Approvals are
+// signed here; gate0 only ever sees public keys and signatures. The policy file itself is signed outside the panel.
+const KEY_DATABASE = "gate0-keys";
+
+function openKeyStore() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(KEY_DATABASE, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("keys");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function readStoredKey(keyName) {
+  const database = await openKeyStore();
+  return new Promise((resolve, reject) => {
+    const request = database.transaction("keys").objectStore("keys").get(keyName);
+    request.onsuccess = () => resolve(request.result || null);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function loadDeviceKey() {
+  const stored = await readStoredKey(deviceKeyName());
+  if (!stored) return null;
+  // A browser that claimed before the P-384 default keeps its Ed25519 key; it is the labelled opt-in type.
+  if (!stored.kind) return { privateKey: stored.privateKey, kind: "ssh-ed25519", publicKey: stored.publicKeyHex };
+  return stored;
+}
+async function writeStoredKey(keyName, record) {
+  const database = await openKeyStore();
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction("keys", "readwrite");
+    transaction.objectStore("keys").put(record, keyName);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+function encodeHex(buffer) { return Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, "0")).join(""); }
+function encodeBase64(buffer) { return btoa(String.fromCharCode(...new Uint8Array(buffer))); }
+function decodeBase64(text) { return Uint8Array.from(atob(text.trim()), (character) => character.charCodeAt(0)); }
+async function computeSha256Hex(text) { return encodeHex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))); }
+async function signDeviceText(deviceKey, text) {
+  const data = new TextEncoder().encode(text);
+  if (deviceKey.kind === "nistp384") return encodeHex(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-384" }, deviceKey.privateKey, data));
+  return encodeHex(await crypto.subtle.sign({ name: "Ed25519" }, deviceKey.privateKey, data));
+}
+function deviceKeyName() { return "device:" + state.session.account_id + ":" + state.session.operator_id; }
+function approvalKeyChoiceName() { return "gate0-approval-kid:" + state.session.account_name + ":" + state.session.operator_id; }
+function passkeyName() { return "passkey:" + state.session.account_id + ":" + state.session.operator_id; }
+const ES256_ALGORITHM = -7;
+function encodeBase64url(buffer) { return encodeBase64(buffer).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+// A kid is derived from the key type and the material, never chosen. gate0 states the kid of every key
+// the signed file names, so the panel derives only the kids of the keys this browser holds.
+async function deriveDeviceKid(keyType, material) { return "k-" + (await computeSha256Hex(keyType + ":" + material)).slice(0, 16); }
+async function derivePasskeyKid(site, pointHex) { return "k-" + (await computeSha256Hex("webauthn:" + site + ":" + pointHex)).slice(0, 16); }
+function concatBytes(first, second) { const out = new Uint8Array(first.length + second.length); out.set(first); out.set(second, first.length); return out; }
+// The browser's key is ECDSA P-384, the approved classical default. The public half is written as the
+// OpenSSH ecdsa-sha2-nistp384 blob, the same material a YubiKey PIV key has, and the signature is
+// WebCrypto's 96-byte r||s in hex.
+async function createKeyRecord(isExtractable) {
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-384" }, isExtractable, ["sign", "verify"]);
+  let point = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  if (point.length === 96) point = concatBytes(new Uint8Array([0x04]), point);
+  const encoder = new TextEncoder();
+  const parts = [encoder.encode("ecdsa-sha2-nistp384"), encoder.encode("nistp384"), point];
+  const total = parts.reduce((size, part) => size + 4 + part.length, 0);
+  const blob = new Uint8Array(total);
+  const view = new DataView(blob.buffer);
+  let offset = 0;
+  for (const part of parts) { view.setUint32(offset, part.length); offset += 4; blob.set(part, offset); offset += part.length; }
+  return { privateKey: pair.privateKey, kind: "nistp384", publicKey: encodeBase64(blob) };
+}
+
+// *SECURITY*  -  The line an operator signs, rebuilt from the action exactly as gate0 and the executors
+// rebuild it: "gate0 APPROVE until <the call's deadline> UTC (<account>/<actor>): [*CHECK* 0x<sha256>] <tool> <arguments>".
+// Everything before the first ": " is gate0's and the actor's request comes last. The SHA-256 of the exact body, which
+// holds the executor's nonce, ties the signature to this one submission. The arguments are the body's own bytes, never
+// parsed and printed again, with every byte outside printable ASCII written \xNN. A line longer than the owner's limit is
+// cut to exactly the limit, ending in "...[TRUNCATED]".
+const SIGNED_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,7}$/;
+const SIGNED_TOOL_PATTERN = /^[A-Za-z0-9._]{1,64}$/;
+const PENDING_TOKEN_PATTERN = /^[A-Za-z0-9_-]{1,256}$/;
+const MINIMUM_APPROVAL_LINE_CHARACTERS = 256;
+const MAXIMUM_APPROVAL_LINE_CHARACTERS = 640;
+const TRUNCATION_MARKER = "...[TRUNCATED]";
+const JSON_WHITESPACE = [0x20, 0x09, 0x0a, 0x0d];
+function formatUnixSecondsAsUtc(unixSeconds) { const iso = new Date(unixSeconds * 1000).toISOString(); return iso.slice(0, 10) + " " + iso.slice(11, 19) + " UTC"; }
+
+function skipJsonWhitespace(bytes, start) { let position = start; while (position < bytes.length && JSON_WHITESPACE.includes(bytes[position])) position++; return position; }
+
+function findJsonStringEnd(bytes, start) {
+  let position = start + 1;
+  while (position < bytes.length) {
+    if (bytes[position] === 0x5c) position += 2;
+    else if (bytes[position] === 0x22) return position + 1;
+    else position++;
+  }
+  throw new Error("The action's body ends inside a string.");
+}
+
+function findJsonContainerEnd(bytes, start) {
+  let depth = 0;
+  let position = start;
+  while (position < bytes.length) {
+    const byte = bytes[position];
+    if (byte === 0x22) { position = findJsonStringEnd(bytes, position); continue; }
+    if (byte === 0x7b || byte === 0x5b) depth++;
+    if (byte === 0x7d || byte === 0x5d) { depth--; if (depth === 0) return position + 1; }
+    position++;
+  }
+  throw new Error("The action's body ends inside an object or an array.");
+}
+
+// Where the JSON value that starts at `start` ends: the same edges gate0 finds (core/src/sign.rs).
+function findJsonValueEnd(bytes, start) {
+  if (start >= bytes.length) throw new Error("The action's body ends where a value should start.");
+  if (bytes[start] === 0x22) return findJsonStringEnd(bytes, start);
+  if (bytes[start] === 0x7b || bytes[start] === 0x5b) return findJsonContainerEnd(bytes, start);
+  let position = start;
+  while (position < bytes.length && ![0x2c, 0x7d, 0x5d, ...JSON_WHITESPACE].includes(bytes[position])) position++;
+  return position;
+}
+
+// The body's top-level members as exact bytes, each key as written ("args" with its quotes) and its value cut out without
+// parsing. A body whose top-level keys are not plain JSON strings is refused.
+function readTopLevelMembers(bytes) {
+  let position = skipJsonWhitespace(bytes, 0);
+  if (bytes[position] !== 0x7b) throw new Error("The action's body is not a JSON object.");
+  position = skipJsonWhitespace(bytes, position + 1);
+  const members = [];
+  while (bytes[position] !== 0x7d) {
+    const keyEnd = findJsonValueEnd(bytes, position);
+    const key = bytes.slice(position, keyEnd);
+    if (key[0] !== 0x22 || key.includes(0x5c)) throw new Error("The action's body has a key that is not a plain JSON string.");
+    position = skipJsonWhitespace(bytes, keyEnd);
+    if (bytes[position] !== 0x3a) throw new Error("The action's body is not valid JSON.");
+    const valueStart = skipJsonWhitespace(bytes, position + 1);
+    const valueEnd = findJsonValueEnd(bytes, valueStart);
+    if (valueEnd === valueStart) throw new Error("The action's body is not valid JSON.");
+    members.push({ key: new TextDecoder().decode(key), value: bytes.slice(valueStart, valueEnd) });
+    position = skipJsonWhitespace(bytes, valueEnd);
+    if (bytes[position] === 0x2c) position = skipJsonWhitespace(bytes, position + 1);
+    else if (bytes[position] !== 0x7d) throw new Error("The action's body is not valid JSON.");
+  }
+  if (skipJsonWhitespace(bytes, position + 1) !== bytes.length) throw new Error("The action's body has bytes after its JSON object.");
+  return members;
+}
+
+// The body's "args" value, cut out of the exact bytes. A body that names "args" twice is refused: a parser could keep the
+// one not shown.
+function readExactArguments(bytes) {
+  const found = readTopLevelMembers(bytes).filter((member) => member.key === "\"args\"");
+  if (found.length > 1) throw new Error("The action's body names \"args\" twice: do not approve it.");
+  if (!found.length) throw new Error("The action's body has no \"args\".");
+  return found[0].value;
+}
+
+function escapeForSignedText(bytes) { return Array.from(bytes, (byte) => byte >= 0x20 && byte <= 0x7e ? String.fromCharCode(byte) : "\\x" + byte.toString(16).padStart(2, "0")).join(""); }
+
+// The action's own terms: its account and actor, the tool and arguments from its body, and its deadline: the body's
+// timestamp plus the actor's review window in the signed file, or, to run a delayed action now, the time it runs anyway.
+function readApprovalTerms(action) {
+  const accountName = String(state.session.account_name || "");
+  const actorId = String(action.actor || "");
+  const bodyText = String(action.body || "");
+  let body = null;
+  try { body = JSON.parse(bodyText); } catch (error) { throw new Error("This action's body is not JSON, so no approval can name it."); }
+  const toolName = body && typeof body.tool === "string" ? body.tool : "";
+  if (!SIGNED_NAME_PATTERN.test(accountName)) throw new Error("gate0 sent an account name the panel will not sign.");
+  if (!SIGNED_NAME_PATTERN.test(actorId)) throw new Error("gate0 sent an actor name the panel will not sign.");
+  if (!SIGNED_TOOL_PATTERN.test(toolName)) throw new Error("This action's tool name cannot be signed: it must be 1 to 64 letters, digits, \".\" or \"_\".");
+  const actor = state.signers && state.signers.actors ? state.signers.actors[actorId] : null;
+  const reviewSeconds = actor ? actor.human_review_lasts_seconds : null;
+  const lineCharacters = actor ? actor.longest_line_to_sign : null;
+  if (!Number.isInteger(reviewSeconds) || !Number.isInteger(body.timestamp)) throw new Error("The signed policy file gives this action no deadline: reload the panel.");
+  if (!Number.isInteger(lineCharacters) || lineCharacters < MINIMUM_APPROVAL_LINE_CHARACTERS || lineCharacters > MAXIMUM_APPROVAL_LINE_CHARACTERS) throw new Error("gate0 sent an approval line limit outside 256 to 640.");
+  const isDelayed = action.decision === "delayed";
+  if (isDelayed && !Number.isInteger(action.delayed_until_ms)) throw new Error("gate0 sent a delayed action with no time it runs: reload the panel.");
+  const deadline = isDelayed ? Math.floor(action.delayed_until_ms / 1000) : body.timestamp + reviewSeconds;
+  const bodyBytes = new TextEncoder().encode(bodyText);
+  return { accountName: accountName, actorId: actorId, toolName: toolName, bodyText: bodyText, bodyBytes: bodyBytes, deadline: deadline, lineCharacters: lineCharacters, argumentsBytes: readExactArguments(bodyBytes) };
+}
+
+async function composeApprovalLine(terms) {
+  const argumentsText = escapeForSignedText(terms.argumentsBytes);
+  const head = "gate0 APPROVE until " + formatUnixSecondsAsUtc(terms.deadline) + " (" + terms.accountName + "/" + terms.actorId + "): ";
+  const bodySha256 = encodeHex(await crypto.subtle.digest("SHA-256", terms.bodyBytes));
+  const checkedLine = head + "[*CHECK* 0x" + bodySha256 + "] " + terms.toolName + " " + argumentsText;
+  if (checkedLine.length <= terms.lineCharacters) return { line: checkedLine, isCut: false, bodySha256: bodySha256 };
+  return { line: checkedLine.slice(0, terms.lineCharacters - TRUNCATION_MARKER.length) + TRUNCATION_MARKER, isCut: true, bodySha256: bodySha256 };
+}
+
+// The full arguments, a field per line: line breaks and indentation are added to the exact text, which is never parsed,
+// so every number, escape and repeated key stays as sent.
+function layOutExactJson(text) {
+  let laidOut = "";
+  let depth = 0;
+  let isInsideString = false;
+  const indent = () => "\n" + "  ".repeat(depth);
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index];
+    if (isInsideString) {
+      laidOut += character;
+      if (character === "\\") { laidOut += text[index + 1] || ""; index++; }
+      else if (character === "\"") isInsideString = false;
+      continue;
+    }
+    const next = text.slice(index + 1).trimStart()[0];
+    if (character === "\"") { isInsideString = true; laidOut += character; }
+    else if ((character === "{" && next === "}") || (character === "[" && next === "]")) { laidOut += character + next; index = text.indexOf(next, index + 1); }
+    else if (character === "{" || character === "[") { depth++; laidOut += character + indent(); }
+    else if (character === "}" || character === "]") { depth = Math.max(0, depth - 1); laidOut += indent() + character; }
+    else if (character === ",") laidOut += "," + indent();
+    else if (character === ":") laidOut += ": ";
+    else if (character.trim()) laidOut += character;
+  }
+  return laidOut;
+}
+
+// A copy button says on itself that the copy worked, for a moment, so the operator does not have to look for a toast.
+function copyWithFeedback(button, text) {
+  const label = button.textContent;
+  const show = (feedback, isCopied) => {
+    button.textContent = feedback;
+    button.classList.toggle("copied", isCopied);
+    setTimeout(() => { button.textContent = label; button.classList.remove("copied"); }, 1600);
+  };
+  navigator.clipboard.writeText(text).then(() => show("Copied ✓", true), () => show("Copy failed: select it by hand", false));
+}
+
+// The line a key signs to claim a pending slot: "gate0 CLAIM KEY (<account>): <key_type> <token>".
+function composeClaimLine(keyType, token) {
+  const accountName = String(state.session.account_name || "");
+  if (!SIGNED_NAME_PATTERN.test(accountName)) throw new Error("gate0 sent an account name the panel will not sign.");
+  if (!PENDING_TOKEN_PATTERN.test(token)) throw new Error("A pending token is 1 to 256 letters, digits, '-' or '_': paste it exactly as the owner shared it.");
+  return "gate0 CLAIM KEY (" + accountName + "): " + keyType + " " + token;
+}
+
+// *SECURITY*  -  What the approval does, read from the same action the line is built from: the account, the
+// actor, the tool from the body, the arguments as sent and the call's deadline in local time. When the line is cut, the
+// full arguments follow, a field per line, with the check that this body hashes to the action's fingerprint, and the exact
+// body can be copied to hash it with a program of one's own. On a mismatch the dialog refuses to send.
+async function renderApprovalSummary(context) {
+  const terms = context.terms;
+  const summary = createElement("div", "signing-summary");
+  const addRow = (label, value, className) => { const shown = createElement("b", className || "", value); summary.append(createElement("span", "", label), shown); return shown; };
+  const argumentsText = new TextDecoder().decode(terms.argumentsBytes);
+  addRow("Account", terms.accountName);
+  addRow("Actor", terms.actorId);
+  addRow("Decision", "APPROVE this action, once", "allow-text");
+  addRow("Tool", terms.toolName);
+  if (!context.isCut) addRow("Arguments", argumentsText);
+  const validUntil = addRow("Valid until", "");
+  addRow("Signing key", context.keyLabel);
+  const showValidUntil = () => {
+    const left = terms.deadline - Math.floor(Date.now() / 1000);
+    const countdown = left > 0 ? "in " + (left >= 60 ? Math.floor(left / 60) + " min " : "") + (left % 60) + " s" : "passed";
+    validUntil.textContent = new Date(terms.deadline * 1000).toLocaleTimeString() + " your time (" + countdown + ")";
+  };
+  showValidUntil();
+  const elements = [summary];
+  // Every line signs the body's hash, so the body shown must hash to the action's, cut or not.
+  const isExactBody = (await computeSha256Hex(terms.bodyText)) === context.action.sha256;
+  const isCopyable = !/[\u0000-\u001f\u007f]/.test(terms.bodyText);
+  if (context.isCut) {
+    const copy = createElement("button", "ghost", "Copy the exact body (" + terms.bodyBytes.length + " bytes)");
+    copy.disabled = !isCopyable;
+    copy.addEventListener("click", () => copyWithFeedback(copy, terms.bodyText));
+    const hashField = createElement("div", "signing-summary");
+    hashField.append(createElement("span", "", "sha256"), createElement("b", "hash-field " + (isExactBody ? "allow-text" : "block-text"), "0x" + context.action.sha256 + (isExactBody ? " ✓" : " ✗ does not match the body shown")));
+    elements.push(
+      createElement("h4", "", "The line is cut. The full arguments:"),
+      createElement("pre", "full-arguments", layOutExactJson(argumentsText)),
+      hashField,
+      copy,
+      createElement("div", "meta", "Check this hash elsewhere before you sign."));
+  }
+  return { elements: elements, isExactBody: isExactBody && isCopyable, refresh: showValidUntil };
+}
+
+// The Ledger's code runs only when an operator picks the Ledger: until then the panel never fetches
+// it. gate0 serves the module's exact bytes at /ledger-signer.js and its CSP lets only those bytes run, by their hash, so a
+// changed file is refused by the browser. Once run, it adds one function: gate0Ledger.signLine.
+async function loadLedgerModule() {
+  if (window.gate0Ledger) return window.gate0Ledger;
+  const response = await fetch("/ledger-signer.js", { credentials: "omit" });
+  if (!response.ok) throw new Error("gate0 did not serve the Ledger module (" + response.status + ").");
+  const script = document.createElement("script");
+  script.textContent = await response.text();
+  document.head.append(script);
+  if (!window.gate0Ledger) throw new Error("The browser refused the Ledger module: it is not the file gate0 pins.");
+  return window.gate0Ledger;
+}
+
+// An Ethereum wallet in the browser (an extension such as MetaMask) signs the exact text as a personal message (EIP-191).
+// The panel asks it for this one signature; the wallet shows the text and the address before it signs.
+async function signWithBrowserWallet(message, address) {
+  if (!window.ethereum || typeof window.ethereum.request !== "function") throw new Error("No Ethereum wallet is in this browser: sign elsewhere and paste the signature.");
+  const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
+  const wanted = address.toLowerCase();
+  if (!Array.isArray(accounts) || !accounts.some((account) => String(account).toLowerCase() === wanted)) throw new Error("The browser wallet does not offer " + address + ": switch to that account and try again.");
+  const messageHex = "0x" + encodeHex(new TextEncoder().encode(message));
+  return await window.ethereum.request({ method: "personal_sign", params: [messageHex, address] });
+}
+
+const WALLET_SIGNING_HELP = {
+  bip322: { placeholder: "base64 BIP-322 signature from the wallet", help: "Sign exactly this text as a message in your Bitcoin wallet (BIP-322 generic signing), with the address the policy file names. Check it on the wallet's screen first." },
+  eip191: { placeholder: "0x… signature from the wallet (personal_sign)", help: "Sign exactly this text as a personal message in your Ethereum wallet (personal_sign, EIP-191), with the address the policy file names. Check it on the wallet's screen first." },
+};
+
+// A wallet signs outside the panel's own keys: the panel shows the exact text and the operator
+// signs it on the device. A Ledger signs through the on-demand module, an Ethereum wallet in the browser through
+// personal_sign, and any wallet by pasting its signature back. The panel never holds the key.
+async function askForWalletProof(title, message, expiresAtMs, context, wallet) {
+  const summary = context ? await renderApprovalSummary(context) : null;
+  return new Promise((resolve, reject) => {
+    const dialog = createElement("dialog", "wallet-dialog");
+    const text = createElement("div", "signer-backup", message);
+    const copy = createElement("button", "ghost", "Copy the message");
+    const proof = createElement("textarea");
+    const remaining = createElement("div", "meta");
+    const buttons = createElement("div", "signer-actions");
+    const send = createElement("button", "primary", "Send the signature");
+    const cancel = createElement("button", "ghost", "Cancel");
+    const help = WALLET_SIGNING_HELP[wallet.keyType];
+    proof.placeholder = help.placeholder;
+    proof.setAttribute("aria-label", "wallet signature");
+    buttons.append(send, cancel);
+    dialog.append(createElement("h3", "", title));
+    if (summary) dialog.append(createElement("h4", "", "What you approve"), ...summary.elements);
+    dialog.append(createElement("h4", "", "The exact text your wallet shows"), text, copy, createElement("div", "meta", help.help));
+    const deviceLog = createElement("div", "meta");
+    const signOnDevice = (label, signer) => {
+      const button = createElement("button", "ghost", label);
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        deviceLog.textContent = "";
+        try { proof.value = await signer(); }
+        catch (error) { deviceLog.textContent = String(error && error.message ? error.message : error); deviceLog.className = "meta block-text"; }
+        finally { button.disabled = false; }
+      });
+      dialog.append(button);
+    };
+    if (wallet.keyType === "bip322" && navigator.hid) {
+      const account = createElement("input");
+      account.type = "number"; account.min = "0"; account.value = "0"; account.setAttribute("aria-label", "Ledger account number");
+      signOnDevice("Sign with a Ledger", async () => {
+        deviceLog.className = "meta";
+        const ledger = await loadLedgerModule();
+        const report = (line) => { deviceLog.textContent = line; };
+        return await ledger.signLine({ line: message, address: wallet.address, account: Number(account.value), depth: ledger.defaultSearchDepth, report: report });
+      });
+      dialog.append(createElement("span", "meta", " account "), account);
+    }
+    if (wallet.keyType === "eip191" && window.ethereum) signOnDevice("Sign with the browser wallet", () => signWithBrowserWallet(message, wallet.address));
+    dialog.append(deviceLog, proof, remaining, buttons);
+    if (summary && !summary.isExactBody) send.disabled = true;
+    const showRemaining = () => {
+      if (summary) summary.refresh();
+      if (!expiresAtMs) { remaining.textContent = "Sign before the pending token expires (24 hours after the owner created it, unless they chose otherwise)."; return; }
+      const left = expiresAtMs - Date.now();
+      remaining.textContent = left > 0 ? Math.ceil(left / 1000) + " s left to sign and send" : "expired: the actor must send the call again";
+    };
+    showRemaining();
+    const timer = setInterval(showRemaining, 500);
+    const finish = (signature, error) => { clearInterval(timer); dialog.close(); dialog.remove(); if (error) reject(error); else resolve(signature); };
+    copy.addEventListener("click", () => copyWithFeedback(copy, message));
+    send.addEventListener("click", () => { const signature = proof.value.trim(); if (!signature) { showToast("Paste the wallet's signature first.", true); return; } finish(signature, null); });
+    cancel.addEventListener("click", () => finish(null, new Error("Signing cancelled.")));
+    dialog.addEventListener("cancel", (event) => { event.preventDefault(); finish(null, new Error("Signing cancelled.")); });
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
+// A passkey signs in the browser itself: the challenge is the SHA-256 of the exact message, and the user must
+// be verified (a PIN or a biometric). gate0 checks the site, the origin and both flags.
+async function signWithPasskey(passkey, message) {
+  const challenge = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(message));
+  const credentialId = decodeBase64url(passkey.credentialId);
+  const assertion = await navigator.credentials.get({ publicKey: { challenge: challenge, rpId: passkey.site, allowCredentials: [{ type: "public-key", id: credentialId }], userVerification: "required", timeout: 60000 } });
+  if (!assertion) throw new Error("The passkey did not sign.");
+  return encodeBase64url(assertion.response.authenticatorData) + "." + encodeBase64url(assertion.response.clientDataJSON) + "." + encodeBase64url(assertion.response.signature);
+}
+
+// The only enrollment door: the owner issues a pending token, and a key claims it with a signature.
+async function postKeyClaim(body) {
+  const response = await fetch("/v1/keys/claim", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const answer = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error((answer.error || "gate0 refused the claim") + (answer.fix ? " — " + answer.fix : ""));
+  showToast("Claimed under " + answer.key_type + " · " + answer.kid + ". The owner finalizes it in the signed policy file.");
+  renderSigners();
+}
+
+function readPendingToken(pendingToken) {
+  const token = pendingToken.trim();
+  if (!token) throw new Error("Paste the pending token the owner shared with you.");
+  return token;
+}
+
+// A key made in this browser stays here: when its claim failed or its slot expired, it claims a new slot rather than
+// being replaced, so the key the owner checks is the key this browser signs with.
+async function claimDeviceKey(pendingToken) {
+  const token = readPendingToken(pendingToken);
+  const existing = await loadDeviceKey();
+  const deviceKey = existing || await createKeyRecord(false);
+  if (!existing) await writeStoredKey(deviceKeyName(), deviceKey);
+  const keyType = deviceKey.kind || "nistp384";
+  await postKeyClaim({ token: token, key_type: keyType, public_key: keyType + ":" + deviceKey.publicKey, signature: await signDeviceText(deviceKey, composeClaimLine(keyType, token)) });
+}
+
+// A passkey, or a physical security key used as one, is made for this site with user verification and claims the slot
+// by signing the claim line. Only its public key leaves the device, as the SubjectPublicKeyInfo the browser hands out; no
+// attestation is sent.
+async function claimPasskey(pendingToken) {
+  const token = readPendingToken(pendingToken);
+  if (!window.PublicKeyCredential) throw new Error("This browser cannot make passkeys.");
+  const message = composeClaimLine("webauthn", token);
+  const existing = await readStoredKey(passkeyName());
+  if (existing) {
+    await postKeyClaim({ token: token, key_type: "webauthn", public_key: "webauthn:" + existing.site + ":" + existing.pointHex, signature: await signWithPasskey(existing, message) });
+    return;
+  }
+  const site = location.hostname;
+  const created = await navigator.credentials.create({ publicKey: {
+    rp: { id: site, name: "gate0" },
+    user: { id: crypto.getRandomValues(new Uint8Array(16)), name: state.session.operator_name, displayName: state.session.operator_name },
+    challenge: crypto.getRandomValues(new Uint8Array(32)),
+    pubKeyCredParams: [{ type: "public-key", alg: ES256_ALGORITHM }],
+    authenticatorSelection: { userVerification: "required", residentKey: "preferred" },
+    attestation: "none",
+    timeout: 60000,
+  } });
+  if (!created || created.response.getPublicKeyAlgorithm() !== ES256_ALGORITHM) throw new Error("The passkey is not ES256 (P-256), the only kind gate0 accepts.");
+  const subjectPublicKeyInfo = new Uint8Array(created.response.getPublicKey());
+  const pointHex = encodeHex(subjectPublicKeyInfo.slice(subjectPublicKeyInfo.length - 65));
+  const passkey = { credentialId: encodeBase64url(created.rawId), site: site, pointHex: pointHex, kid: await derivePasskeyKid(site, pointHex) };
+  const signature = await signWithPasskey(passkey, message);
+  await writeStoredKey(passkeyName(), passkey);
+  await postKeyClaim({ token: token, key_type: "webauthn", public_key: "webauthn:" + site + ":" + encodeBase64url(subjectPublicKeyInfo), signature: signature });
+}
+
+async function claimWalletKey(pendingToken, addressText, keyType) {
+  const token = readPendingToken(pendingToken);
+  const address = addressText.trim();
+  if (!address) throw new Error(keyType === "eip191" ? "Type the wallet's Ethereum address (0x…); gate0 stores only its hash." : "Type the wallet's Bitcoin address; gate0 stores only its hash.");
+  const message = composeClaimLine(keyType, token);
+  const signature = await askForWalletProof("Claim the slot with your wallet", message, null, null, { keyType: keyType, address: address });
+  await postKeyClaim({ token: token, key_type: keyType, public_key: address, signature: signature });
+}
+
+// The owner's side of enrollment: a fresh 160-bit token, of which gate0 receives only the SHA-256.
+async function createPendingSlot(operatorName, output) {
+  const operator = operatorName.trim();
+  if (!operator) throw new Error("Name the operator the slot is for.");
+  const token = encodeHex(crypto.getRandomValues(new Uint8Array(20)));
+  const created = await callOperation("create_pending_key", { operator: operator, token_hash: await computeSha256Hex(token) });
+  output.replaceChildren(createElement("div", "meta", "Share this token with " + operator + " out of band. It is shown once; gate0 keeps only its hash. It expires " + new Date(created.expires_at_ms).toLocaleString() + "."), createElement("div", "signer-backup", token));
+}
+
+// The owner's view of the slots: which key claimed, whether a second key tried, and how to resolve it.
+async function renderPendingKeys(container) {
+  if (!isAdmin()) return;
+  const listed = await callOperation("list_pending_keys");
+  const open = (listed.pending_keys || []).filter((slot) => !slot.resolved_at_ms);
+  const title = createElement("div", "signer-line");
+  title.append(createElement("span", "", "Pending keys"), createElement("b", "", String(open.length) + " open"));
+  container.append(title);
+  for (const slot of open) {
+    if (!(slot.claims || []).length) addSignerLine(container, slot.operator, "waiting for a claim");
+    for (const claim of slot.claims || []) {
+      const line = createElement("div", "signer-line");
+      line.append(createElement("span", "", slot.operator + " · " + claim.key_type + " · " + claim.kid + (claim.advisory ? " · " + claim.advisory : "") + (claim.quarantined ? " · CONFLICT: a second key claimed this slot" : "")));
+      if (!claim.quarantined) addSignerButton(line, "Accept", () => callOperation("resolve_key_claim", { pending_key_id: slot.pending_key_id, action: "accept" }).then(renderSigners));
+      if (claim.quarantined) addSignerButton(line, "Accept this key instead", () => callOperation("resolve_key_claim", { pending_key_id: slot.pending_key_id, action: "accept_claim", kid: claim.kid }).then(renderSigners));
+      addSignerButton(line, "Reject", () => callOperation("resolve_key_claim", { pending_key_id: slot.pending_key_id, action: "reject" }).then(renderSigners));
+      container.append(line);
+    }
+  }
+  const form = createElement("div", "actor-form");
+  const operator = createElement("input");
+  operator.placeholder = "operator name";
+  operator.setAttribute("aria-label", "operator for the new pending slot");
+  const output = createElement("div");
+  form.append(operator);
+  addSignerButton(form, "Create a pending token", () => createPendingSlot(operator.value, output).then(() => { operator.value = ""; }));
+  container.append(form, output);
+}
+
+function listOwnFileKeys() {
+  const own = state.signers && state.signers.operators ? state.signers.operators[state.session.operator_name] : null;
+  return own && Array.isArray(own.keys) ? own.keys.filter((key) => !key.retired) : [];
+}
+
+// The keys this operator can approve with from this browser: its own Ed25519 key and passkey when the browser holds them,
+// and every wallet the signed file names for the operator (signed on the device, pasted back). A physical security key
+// signs here as a passkey; an OpenSSH security key signs in the strip, which runs ssh-keygen itself.
+async function listUsableApprovalKeys() {
+  const usable = [];
+  const deviceKey = await loadDeviceKey();
+  if (deviceKey) usable.push({ keyType: deviceKey.kind, kid: await deriveDeviceKid(deviceKey.kind, deviceKey.publicKey), deviceKey: deviceKey });
+  const passkey = await readStoredKey(passkeyName());
+  if (passkey) usable.push({ keyType: "webauthn", kid: passkey.kid, passkey: passkey });
+  for (const key of listOwnFileKeys()) {
+    if (key.key_type === "bip322" || key.key_type === "eip191") usable.push({ keyType: key.key_type, kid: key.kid, address: key.key.slice(key.key_type.length + 1) });
+  }
+  return usable;
+}
+
+function readApprovalKeyChoice() {
+  try { return localStorage.getItem(approvalKeyChoiceName()); } catch (error) { return null; }
+}
+
+async function chooseApprovalKey() {
+  const usable = await listUsableApprovalKeys();
+  const chosen = usable.find((key) => key.kid === readApprovalKeyChoice());
+  if (chosen) return chosen;
+  if (usable.length) return usable[0];
+  throw new Error("You have no key to approve with: claim one under Keys & signers, then ask the owner to name it in the signed policy file.");
+}
+
+// An approval lasts until its call's deadline, so the signer chooses no expiry and sends none.
+async function signApproval(action) {
+  const key = await chooseApprovalKey();
+  const terms = readApprovalTerms(action);
+  if (terms.deadline <= Math.floor(Date.now() / 1000)) throw new Error("This call's deadline has passed; the actor must send it again.");
+  const composed = await composeApprovalLine(terms);
+  if (key.keyType === "webauthn") return { kid: key.kid, signature: await signWithPasskey(key.passkey, composed.line) };
+  if (key.keyType === "bip322" || key.keyType === "eip191") {
+    const keyLabel = key.keyType + " · " + key.kid + " · " + key.address + " · Not compliant with the NSA advisory of 2026-12-02";
+    const context = { action: action, terms: terms, isCut: composed.isCut, keyLabel: keyLabel };
+    const signature = await askForWalletProof("Approve #" + action.action_id + " with your wallet", composed.line, terms.deadline * 1000, context, { keyType: key.keyType, address: key.address });
+    return { kid: key.kid, signature: signature, address: key.address };
+  }
+  return { kid: key.kid, signature: await signDeviceText(key.deviceKey, composed.line) };
+}
+
+function decodeBase64url(text) { return decodeBase64(text.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(text.length / 4) * 4, "=")); }
+
+// Phone and background notifications: the browser subscribes with gate0's VAPID key; pushes carry only the risk level and the tool.
+async function enablePush() {
+  const settings = await callOperation("get_push_settings");
+  if (!settings.enabled) throw new Error("Web Push is not configured on this gate0.");
+  const registration = await navigator.serviceWorker.register("/sw.js");
+  await navigator.serviceWorker.ready;
+  const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: decodeBase64url(settings.public_key) });
+  const keys = subscription.toJSON().keys;
+  await callOperation("subscribe_push", { endpoint: subscription.endpoint, p256dh: keys.p256dh, auth: keys.auth });
+  showToast("Push is on for this device.");
+}
+
+function addSignerLine(container, label, value) {
+  const line = createElement("div", "signer-line");
+  line.append(createElement("span", "", label), createElement("b", "", value));
+  container.append(line);
+}
+
+function addSignerButton(container, label, handler) {
+  const button = createElement("button", "ghost", label);
+  button.addEventListener("click", () => handler().catch((error) => showToast(error.message, true)));
+  container.append(button);
+}
+
+function describeFileKey(key) {
+  const material = key.key.slice(key.key_type.length + 1);
+  const detail = key.key_type === "bip322" || key.key_type === "eip191" ? " · " + material : key.key_type === "webauthn" ? " · site " + material.split(":")[0] : "";
+  return key.key_type + " · " + key.kid + detail + (key.owner ? " · owner" : "") + (key.retired ? " · RETIRED" : "") + (key.advisory ? " · " + key.advisory : "");
+}
+
+// Every key the signed file names, with its identity. The operator picks which of their keys approves; an admin may
+// retire any key but the owner's, at once and without a new file; adding a key still needs a new file.
+function renderFileKeys(container, usableKeys, chosenKid) {
+  const usableKids = new Set(usableKeys.map((key) => key.kid));
+  const browserKids = new Set(usableKeys.filter((key) => key.keyType === "ssh-ed25519" || key.keyType === "webauthn").map((key) => key.kid));
+  for (const [operatorName, operator] of Object.entries(state.signers.operators || {})) {
+    for (const key of operator.keys || []) {
+      const line = createElement("div", "signer-line");
+      const isMine = operatorName === state.session.operator_name;
+      line.append(createElement("span", "", operatorName + (isMine && browserKids.has(key.kid) ? " (this browser)" : "")), createElement("b", "", describeFileKey(key)));
+      if (isMine && usableKids.has(key.kid) && !key.retired && usableKeys.length > 1) {
+        const isChosen = key.kid === chosenKid;
+        addSignerButton(line, isChosen ? "Approving with this key" : "Approve with this key", async () => {
+          try { if (isChosen) localStorage.removeItem(approvalKeyChoiceName()); else localStorage.setItem(approvalKeyChoiceName(), key.kid); } catch (error) { throw new Error("This browser cannot store the choice."); }
+          renderSigners();
+        });
+      }
+      if (isAdmin() && !key.owner && !key.retired) {
+        addSignerButton(line, "Retire", async () => {
+          if (!window.confirm("Retire " + operatorName + "'s key " + key.kid + "? It approves nothing from now on, even while the file lists it.")) return;
+          await callOperation("retire_operator_key", { kid: key.kid });
+          showToast("Retired " + key.kid + ". The owner replaces it with a new key and a new file.");
+          renderSigners();
+        });
+      }
+      container.append(line);
+    }
+  }
+}
+
+function renderClaimForm(container, hasDeviceKey, hasPasskey) {
+  const form = createElement("div", "actor-form");
+  const keyType = createElement("select");
+  keyType.setAttribute("aria-label", "key type to claim with");
+  keyType.append(new Option(hasDeviceKey ? "this browser's key, again, for a new slot" : "this browser's key (P-384)", "nistp384"));
+  if (window.PublicKeyCredential) keyType.append(new Option(hasPasskey ? "this browser's passkey, again, for a new slot · not compliant" : "a passkey on this device (webauthn) · not compliant", "webauthn"));
+  keyType.append(new Option("Bitcoin wallet (bip322) · not compliant", "bip322"));
+  keyType.append(new Option("Ethereum wallet (eip191) · not compliant", "eip191"));
+  const pendingToken = createElement("input");
+  pendingToken.placeholder = "pending token from the owner";
+  pendingToken.setAttribute("aria-label", "pending token");
+  const publicKey = createElement("input");
+  publicKey.setAttribute("aria-label", "the key to claim");
+  const showPublicKey = () => {
+    publicKey.hidden = keyType.value !== "bip322" && keyType.value !== "eip191";
+    publicKey.placeholder = keyType.value === "eip191" ? "wallet address (0x…)" : "wallet address (bc1…)";
+  };
+  keyType.addEventListener("change", showPublicKey);
+  showPublicKey();
+  form.append(keyType, pendingToken, publicKey);
+  addSignerButton(form, "Claim", () => {
+    if (keyType.value === "nistp384") return claimDeviceKey(pendingToken.value);
+    if (keyType.value === "webauthn") return claimPasskey(pendingToken.value);
+    return claimWalletKey(pendingToken.value, publicKey.value, keyType.value);
+  });
+  container.append(form, createElement("div", "meta", "A physical security key claims and signs here as a passkey: you touch it, nothing to type. The strip signs with an OpenSSH security key (sk-ssh-ed25519) by itself. Bitcoin, Ethereum and passkey keys are not compliant with the NSA advisory of 2026-12-02; the signed file must name the type."));
+}
+
+async function renderSigners() {
+  const container = byId("signers");
+  if (!window.crypto || !crypto.subtle) { container.replaceChildren(createElement("div", "meta", "Keys need a secure context: open the panel over HTTPS or on localhost.")); return; }
+  try {
+    state.signers = await callOperation("get_signers");
+    const deviceKey = await loadDeviceKey();
+    const passkey = await readStoredKey(passkeyName());
+    const usableKeys = await listUsableApprovalKeys();
+    const listedKids = new Set(listOwnFileKeys().map((key) => key.kid));
+    const ADVISORY = "Not compliant with the NSA advisory of 2026-12-02";
+    const isLegacyKeyType = (keyType) => ["ssh-ed25519", "bip322", "eip191", "webauthn", "sk-ssh-ed25519@openssh.com"].includes(keyType);
+    const describeBrowserKey = (keyType, kid) => keyType + " · " + kid + (isLegacyKeyType(keyType) ? " · " + ADVISORY : "") + (listedKids.has(kid) ? " · listed in the policy file" : " · made in this browser, not in the policy file yet; if its claim failed or expired, claim a new slot with it");
+    const listedOperators = Object.values(state.signers.operators || {});
+    container.replaceChildren();
+    const browserKey = usableKeys.find((key) => key.deviceKey);
+    addSignerLine(container, "This browser's key", browserKey ? describeBrowserKey(browserKey.keyType, browserKey.kid) : "none");
+    if (passkey) addSignerLine(container, "This browser's passkey", describeBrowserKey("webauthn", passkey.kid) + " · site " + passkey.site);
+    const file = state.signers.policy_file || {};
+    const actorCount = Object.keys(state.signers.actors || {}).length;
+    addSignerLine(container, "Policy file", "sha256 " + String(file.sha256 || "").slice(0, 16) + "… · " + listedOperators.length + (listedOperators.length === 1 ? " operator · " : " operators · ") + actorCount + (actorCount === 1 ? " actor" : " actors"));
+    addSignerLine(container, "Owner", (state.signers.owner_public_key || "–") + (state.signers.owner_advisory ? " · " + state.signers.owner_advisory : ""));
+    container.append(createElement("div", "meta", "The owner edits and signs policy.toml outside the panel. The panel never edits the signed file; reload_config loads a new signature."));
+    renderFileKeys(container, usableKeys, readApprovalKeyChoice());
+    if (state.session.operator_id) renderClaimForm(container, Boolean(deviceKey), Boolean(passkey));
+    if (state.session.operator_id) await renderPendingKeys(container).catch(() => { });
+    const actions = createElement("div", "signer-actions");
+    if ("serviceWorker" in navigator && "PushManager" in window && state.session.operator_id) addSignerButton(actions, "Enable push on this device", enablePush);
+    container.append(actions);
+  } catch (error) { container.replaceChildren(createElement("div", "meta", error.message)); }
+}
+
+// The actor screen: the signed policy file carries each actor's thresholds, tools and executor keys. This lists the
+// keys gate0 holds; the private half never leaves the executor.
+async function renderActors() {
+  const container = byId("actors");
+  if (!isAdmin()) { container.replaceChildren(createElement("div", "meta", "Only an admin can manage executor keys.")); return; }
+  try {
+    const answer = await callOperation("list_executor_keys");
+    container.replaceChildren();
+    container.append(createElement("div", "meta", "An actor's thresholds and tool rules live in the owner-signed policy file. Each executor (gate0-hook, gate0 proxy or your own) holds one key; the private half never leaves it."));
+    if (!answer.keys.length) container.append(createElement("div", "meta", "No executor keys yet."));
+    for (const key of answer.keys) {
+      const line = createElement("div", "signer-line");
+      line.append(createElement("span", "", key.actor + " · " + key.executor), createElement("span", "", (key.retired_at_ms ? "retired " + key.kid : key.kid) + (key.advisory ? " · " + key.advisory : "")));
+      if (!key.retired_at_ms) {
+        const retire = createElement("button", "ghost", "Retire");
+        retire.addEventListener("click", () => callOperation("retire_executor_key", { kid: key.kid }).then(renderActors).catch((error) => showToast(error.message, true)));
+        line.append(retire);
+      }
+      container.append(line);
+    }
+  } catch (error) { container.replaceChildren(createElement("div", "meta", error.message)); }
+}
+
+// Desktop notifications show only the risk level and the tool, as the phone push does.
+function notifyWaitingAction(action) {
+  const isMine = state.session && action.assigned_operator_id === state.session.operator_id;
+  const isWaiting = action.decision === "pending" && (isMine || (action.scores && action.scores.risk_level === "high"));
+  if (!isWaiting || !document.hidden || !("Notification" in window) || Notification.permission !== "granted") return;
+  const title = action.scores && action.scores.risk_level ? action.scores.risk_level + " risk" : "waiting";
+  new Notification("gate0 · " + title, { body: action.tool || "an action", tag: "gate0-" + action.action_id });
+}
+
+// A feature of the Enterprise Edition that is off is shown as "Enterprise" with what it does, never as an error.
+function hasFeature(featureName) { return Boolean(state.edition) && state.edition.enterprise_features.some((feature) => feature.name === featureName && feature.active); }
+
+async function renderEdition() {
+  try {
+    state.edition = await callOperation("get_edition");
+    const container = byId("edition");
+    container.replaceChildren();
+    container.append(createElement("div", "meta", (state.edition.edition === "enterprise" ? "Enterprise Edition. " : "Open-source core. ") + state.edition.license.explanation));
+    for (const feature of state.edition.enterprise_features) {
+      const row = createElement("div", "edition-feature");
+      row.append(createElement("span", "", feature.title), createElement("span", "edition-tag" + (feature.active ? " on" : ""), feature.active ? "on" : "Enterprise"), createElement("div", "meta", feature.explanation));
+      container.append(row);
+    }
+  } catch (error) { showToast(error.message, true); }
+}
+
+async function refreshStats() {
+  try {
+    const stats = await callOperation("get_stats");
+    setRollingNumber(byId("count-passed"), stats.passed);
+    setRollingNumber(byId("count-blocked"), stats.blocked);
+    setRollingNumber(byId("count-pending"), stats.pending);
+    byId("count-wait").textContent = formatDuration(stats.average_wait_ms);
+    byId("count-samples").textContent = stats.samples_flagged;
+    byId("count-samples-sub").textContent = "of " + stats.samples_reviewed + " reviewed auto-passes";
+    trackQueueGrowth(stats.pending);
+    const operators = await callOperation("list_operators");
+    const hasOperatorStatistics = hasFeature("operator_statistics");
+    const statsByOperator = new Map(stats.operators.map((operator) => [operator.operator_id, operator]));
+    const list = byId("operators");
+    list.replaceChildren();
+    for (const operator of operators.operators) {
+      const operatorStats = statsByOperator.get(operator.operator_id) || {};
+      const row = createElement("div", "operator");
+      row.append(createElement("span", "dot" + (operator.online ? " online" : "")));
+      row.append(createElement("span", "", operator.name + (operator.is_admin ? " · admin" : "")));
+      const approvalRate = operatorStats.verdicts ? formatPercent(operatorStats.approvals / operatorStats.verdicts) : "–";
+      if (hasOperatorStatistics) row.append(createElement("span", "numbers", operator.open_items + " open · " + (operatorStats.verdicts || 0) + " decided · " + approvalRate + " approve · " + formatDuration(operatorStats.average_decision_ms)));
+      list.append(row);
+    }
+    const agreement = byId("agreement");
+    agreement.replaceChildren();
+    if (!hasOperatorStatistics || !stats.agreement) agreement.append(createElement("span", "", "Statistics per operator and inter-operator agreement are part of the Enterprise Edition."));
+    else if (stats.agreement.rate === null) agreement.append(createElement("span", "", "Inter-operator agreement appears once two operators judge the same action."));
+    else agreement.append(createElement("b", "", formatPercent(stats.agreement.rate)), createElement("span", "", " inter-operator agreement over " + stats.agreement.pairs + " shared judgements"));
+  } catch (error) { showToast(error.message, true); }
+}
+
+function trackQueueGrowth(pendingCount) {
+  const now = Date.now();
+  state.pendingTimeline.push([now, pendingCount]);
+  state.pendingTimeline = state.pendingTimeline.filter(([time]) => now - time <= QUEUE_GROWTH_ALERT.windowMs);
+  const oldest = state.pendingTimeline[0][1];
+  if (pendingCount - oldest >= QUEUE_GROWTH_ALERT.items) raiseAlert("Queue growing fast: +" + (pendingCount - oldest) + " pending in the last minute.");
+}
+
+function raiseAlert(message) {
+  const now = Date.now();
+  if (now - state.lastAlertMs < QUEUE_GROWTH_ALERT.windowMs) return;
+  state.lastAlertMs = now;
+  byId("alert-text").textContent = message;
+  byId("alert").classList.remove("hidden");
+  if (state.soundOn) playAlertSound();
+}
+
+// A high-risk action waiting for a person shows the banner: it is already in the queue, so it does not beep.
+function raiseHighRiskAlert(action) {
+  const now = Date.now();
+  if (now - (state.lastHighRiskAlertMs || 0) < HIGH_RISK_ALERT_GAP_MS) return;
+  state.lastHighRiskAlertMs = now;
+  byId("alert-text").textContent = "High risk waiting for a person: " + (action.tool || "(unnamed tool)") + " #" + action.action_id;
+  byId("alert").classList.remove("hidden");
+}
+
+// A delayed action runs by itself unless someone blocks it, so it is announced once: a banner with the time it runs, a beep
+// when the policy asks for it (beep_on_delayed_action) and this browser's sound is on, and a desktop notification when the
+// panel is in the background.
+function announceDelayedAction(action) {
+  if (state.announcedDelays.has(action.action_id)) return;
+  state.announcedDelays.add(action.action_id);
+  const runsAt = action.delayed_until_ms ? formatClock(action.delayed_until_ms) : "soon";
+  const text = "Delayed, medium risk: " + (action.tool || "(unnamed tool)") + " #" + action.action_id + " can run at " + runsAt + " unless someone blocks it";
+  byId("alert-text").textContent = text;
+  byId("alert").classList.remove("hidden");
+  const isBeepWanted = Boolean(state.policy && state.policy.beep_on_delayed_action);
+  if (isBeepWanted && state.soundOn) playAlertSound();
+  if (document.hidden && "Notification" in window && Notification.permission === "granted") {
+    new Notification("gate0 · delayed, medium risk", { body: (action.tool || "an action") + " can run at " + runsAt + " unless someone blocks it", tag: "gate0-" + action.action_id });
+  }
+}
+
+function playAlertSound() {
+  try {
+    const audio = new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.22].forEach((offset) => {
+      const oscillator = audio.createOscillator();
+      const gain = audio.createGain();
+      oscillator.frequency.value = 880;
+      gain.gain.setValueAtTime(0.0001, audio.currentTime + offset);
+      gain.gain.exponentialRampToValueAtTime(0.25, audio.currentTime + offset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + offset + 0.18);
+      oscillator.connect(gain).connect(audio.destination);
+      oscillator.start(audio.currentTime + offset);
+      oscillator.stop(audio.currentTime + offset + 0.2);
+    });
+  } catch (error) { /* Audio is optional. */ }
+}
+
+function handleServerEvent(rawEvent) {
+  let eventName = "message";
+  const dataLines = [];
+  for (const line of rawEvent.split("\n")) {
+    if (line.startsWith("event:")) eventName = line.slice(6).trim();
+    else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+  }
+  if (!dataLines.length) return;
+  const data = JSON.parse(dataLines.join("\n"));
+  if (eventName === "action") {
+    state.feed.set(data.action_id, data);
+    if (data.scores) {
+      state.history = state.history.filter((item) => item.action_id !== data.action_id);
+      state.history.unshift({ action_id: data.action_id, created_at_ms: data.created_at_ms, pattern: data.scores.pattern, risk: data.scores.risk, decision: data.decision, decided_by: data.decided_by, tool: data.tool });
+      renderHistory();
+    }
+    const isHighRiskWaiting = data.decision === "pending" && data.scores && data.scores.risk_level === "high";
+    if (isHighRiskWaiting) raiseHighRiskAlert(data);
+    if (data.decision === "delayed") announceDelayedAction(data);
+    notifyWaitingAction(data);
+    renderFeed();
+    scheduleQueueRefresh();
+  } else if (eventName === "policy") {
+    state.policy = data.policy;
+    renderPolicy();
+  } else if (eventName === "alert") {
+    raiseAlert(data.message);
+  } else if (eventName === "signers") {
+    renderSigners();
+  }
+}
+
+function scheduleQueueRefresh() {
+  clearTimeout(scheduleQueueRefresh.timer);
+  scheduleQueueRefresh.timer = setTimeout(() => { refreshQueue(); refreshLaneCounts(); refreshStats(); }, 300);
+}
+
+async function streamEvents() {
+  let backoffMs = 1000;
+  while (state.token) {
+    try {
+      const response = await fetch("/v1/admin/events", { headers: { "Authorization": "Bearer " + state.token } });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      byId("connection").classList.add("live");
+      backoffMs = 1000;
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let boundary;
+        while ((boundary = buffer.indexOf("\n\n")) >= 0) {
+          const rawEvent = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          if (!rawEvent.startsWith(":")) handleServerEvent(rawEvent);
+        }
+      }
+    } catch (error) { /* Reconnect below. */ }
+    byId("connection").classList.remove("live");
+    await new Promise((resolve) => setTimeout(resolve, backoffMs));
+    backoffMs = Math.min(backoffMs * 2, 15000);
+  }
+}
+
+function moveSelection(step) {
+  const index = state.queue.findIndex((action) => action.action_id === state.selectedActionId);
+  const next = state.queue[Math.min(state.queue.length - 1, Math.max(0, index + step))];
+  if (next) { state.selectedActionId = next.action_id; renderQueue(); document.querySelector(".card.selected")?.scrollIntoView({ block: "nearest" }); }
+}
+
+function startHold(verdict) {
+  const card = document.querySelector(".card.selected");
+  if (!card || state.holdTimer || !canStartHold()) return;
+  const button = card.querySelector(".decide." + verdict);
+  const actionId = state.selectedActionId;
+  state.holdTimer = runHold(button, () => { state.holdTimer = null; submitVerdict(actionId, verdict); });
+}
+
+function cancelHold() {
+  if (state.holdTimer) state.holdTimer();
+  state.holdTimer = null;
+}
+
+async function connect(token) {
+  state.token = token;
+  try {
+    state.session = await callOperation("get_session");
+  } catch (error) {
+    state.token = "";
+    byId("login-error").textContent = error.message;
+    return;
+  }
+  sessionStorage.setItem("gate0-token", token);
+  byId("login").classList.add("hidden");
+  byId("app").classList.remove("hidden");
+  byId("account-name").textContent = state.session.account_name;
+  byId("operator-name").textContent = state.session.operator_name || "machine token";
+  byId("operator-scopes").textContent = state.session.scopes.join(" · ");
+  await renderEdition();
+  if (!hasFeature("team_routing")) {
+    // Without team routing nothing is assigned to one operator, so the queue opens on the shared lane.
+    byId("lane-tabs").querySelector('[data-lane="mine"]').classList.add("hidden");
+    state.lane = "shared";
+    for (const tab of byId("lane-tabs").children) tab.classList.toggle("active", tab.dataset.lane === "shared");
+  }
+  const [policyAnswer, feedAnswer, historyAnswer] = await Promise.all([callOperation("get_policy"), callOperation("list_feed", { limit: 150 }), callOperation("list_history", { limit: 1000 })]);
+  state.policy = policyAnswer.policy;
+  feedAnswer.actions.forEach((action) => state.feed.set(action.action_id, action));
+  state.history = historyAnswer.history;
+  renderPolicy();
+  renderFeed();
+  renderSigners();
+  renderActors();
+  if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
+  refreshQueue();
+  refreshLaneCounts();
+  refreshStats();
+  streamEvents();
+  setInterval(refreshStats, 5000);
+  setInterval(updateDeadlines, 1000);
+}
+
+byId("connect-button").addEventListener("click", () => connect(byId("token-input").value.trim()));
+byId("token-input").addEventListener("keydown", (event) => { if (event.key === "Enter") connect(byId("token-input").value.trim()); });
+byId("logout-button").addEventListener("click", () => { sessionStorage.removeItem("gate0-token"); location.reload(); });
+byId("alert-dismiss").addEventListener("click", () => byId("alert").classList.add("hidden"));
+byId("sound-button").addEventListener("click", () => {
+  state.soundOn = !state.soundOn;
+  byId("sound-button").textContent = state.soundOn ? "🔔 on" : "🔕 off";
+  if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
+});
+byId("knobs-apply").addEventListener("click", applyKnobs);
+byId("knobs-reset").addEventListener("click", () => { state.draft = {}; renderKnobs(); });
+// One click turns review-all on or off, as a switch does.
+byId("review-all-switch").addEventListener("click", () => { if (state.policy) setReviewAll(state.policy.incoming_actions_go_to !== "human"); });
+byId("feed-tabs").addEventListener("click", (event) => {
+  const tab = event.target.closest(".tab");
+  if (!tab) return;
+  state.feedView = tab.dataset.view;
+  for (const other of byId("feed-tabs").children) other.classList.toggle("active", other === tab);
+  byId("feed").classList.toggle("hidden", state.feedView !== "feed");
+  byId("history").classList.toggle("hidden", state.feedView !== "history");
+  if (state.feedView === "history") renderHistory(); else renderFeed();
+});
+for (const id of ["history-score", "history-comparison", "history-value", "history-changed"]) byId(id).addEventListener("input", renderHistory);
+byId("lane-tabs").addEventListener("click", (event) => {
+  const tab = event.target.closest(".tab");
+  if (!tab) return;
+  state.lane = tab.dataset.lane;
+  for (const other of byId("lane-tabs").children) other.classList.toggle("active", other === tab);
+  refreshQueue();
+});
+document.addEventListener("keydown", (event) => {
+  if (byId("app").classList.contains("hidden") || event.target.tagName === "INPUT") return;
+  if (event.key === "ArrowDown" || event.key === "j") { event.preventDefault(); moveSelection(1); }
+  if (event.key === "ArrowUp" || event.key === "k") { event.preventDefault(); moveSelection(-1); }
+  if (!event.repeat && (event.key === "a" || event.key === "A")) startHold("approve");
+  if (!event.repeat && (event.key === "b" || event.key === "B")) startHold("block");
+});
+document.addEventListener("keyup", (event) => { if (["a", "A", "b", "B"].includes(event.key)) cancelHold(); });
+
+byId("theme-toggle").addEventListener("click", toggleTheme);
+SYSTEM_PREFERS_DARK.addEventListener("change", () => { themeOverride = null; applyTheme(); });
+applyTheme();
+
+byId("company-login-button").addEventListener("click", () => { location.href = "/login/oidc"; });
+fetch("/login/options").then((response) => response.json()).then((options) => { if (options.oidc) byId("company-login-button").classList.remove("hidden"); }).catch(() => {});
+
+// Company login hands the session token back in the URL fragment, which never reaches a server; it is moved out at once.
+const loginToken = new URLSearchParams(location.hash.slice(1)).get("login");
+if (loginToken) history.replaceState(null, "", "/");
+const savedToken = loginToken || sessionStorage.getItem("gate0-token");
+if (savedToken) connect(savedToken);
+</script>
+</body>
+</html>

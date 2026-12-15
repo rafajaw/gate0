@@ -1,0 +1,4 @@
+# The build image for gate0: the pinned Rust toolchain plus clippy and rustfmt.
+# ops/container.sh image builds it; the other commands build, test, lint or format in it.
+FROM docker.io/library/rust@sha256:30a9c647e188457aac6e0bd3f9d73ae725dc3f36e57a2808ba3dde653c7c6db8
+RUN rustup component add clippy rustfmt

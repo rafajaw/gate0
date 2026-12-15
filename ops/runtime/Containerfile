@@ -1,0 +1,6 @@
+# gate0's runtime image: the pinned Debian base plus the binaries that ops/container.sh runtime built in podman.
+# The artifact lives inside the image, so the pod never runs a writable host file. The binary carries its TLS roots
+# (webpki-roots), so the image needs no package. Build it with ops/container.sh runtime; it never pulls.
+FROM docker.io/library/debian:trixie-slim@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
+COPY gate0 gate0-hook gate0-demo-backend gate0-demo-tickets /usr/local/bin/
+USER 65534:65534

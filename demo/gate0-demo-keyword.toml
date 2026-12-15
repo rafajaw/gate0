@@ -1,0 +1,16 @@
+# gate0 config for `ops/demo.sh --no-model`: a throwaway server on 127.0.0.1:18080, scoring with the keyword stand-in
+# (gate0-demo-backend, NOT a model) that the demo starts on 127.0.0.1:18081. Its scores say nothing about any model; the
+# run shows the flow and spends nothing.
+listen = "127.0.0.1:18080"
+database_url_env = "GATE0_DATABASE_URL"
+master_key_env = "GATE0_MASTER_KEY"
+policy_file = "/etc/gate0/policy.toml"
+
+[backends.keyword]
+base_url = "http://127.0.0.1:18081/v1"
+model = "gate0-demo-backend"
+timeout_ms = 5000
+
+[scoring]
+pattern_backend = "keyword"
+risk_backend = "keyword"

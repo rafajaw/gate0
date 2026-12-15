@@ -1,0 +1,17 @@
+# gate0 config for the 60-second demo (ops/demo.sh): a throwaway server on 127.0.0.1:18080.
+# Scoring: Baseten Groundhog 1 (open weights, Gemma 4 base) through OpenRouter's Decisions API, ZDR by default.
+listen = "127.0.0.1:18080"
+database_url_env = "GATE0_DATABASE_URL"
+master_key_env = "GATE0_MASTER_KEY"
+policy_file = "/etc/gate0/policy.toml"
+
+[backends.groundhog]
+kind = "decisions"
+base_url = "https://openrouter.ai/api/alpha"
+model = "baseten/groundhog-1"
+api_key_env = "GATE0_OPENROUTER_API_KEY"
+timeout_ms = 30000
+
+[scoring]
+pattern_backend = "groundhog"
+risk_backend = "groundhog"

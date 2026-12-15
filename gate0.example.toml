@@ -1,0 +1,87 @@
+# gate0 deployment config. Copy it to gate0.local.toml (git-ignored) and edit.
+# One process serves one account and one database; there is no account selector. The managed service runs one process
+# per customer and routes outside gate0.
+# Secrets never go in this file: the database URL, the master key and backend API keys come from the environment.
+
+listen = "127.0.0.1:8080"                 # inside the podman pod use "0.0.0.0:8080" (the pod publishes it on 127.0.0.1 only)
+database_url_env = "GATE0_DATABASE_URL"   # postgres://user:password@host:5432/gate0
+master_key_env = "GATE0_MASTER_KEY"       # 64 hex characters (openssl rand -hex 32); required
+# allow_unencrypted_storage = true        # development only: start with an empty master key and store everything as plain text
+# The owner-signed policy file: the account's only source of truth. The owner signs the file's SHA-256 into a
+# sidecar <policy_file>.sig with gate0 sign-policy; policy.example.toml is a complete file to start from. A missing or
+# invalid file stops the server at startup. There is no unsigned fallback.
+policy_file = "/etc/gate0/policy.toml"
+# The file names the actors, their executor keys, their operators and their quorum. The action path has no bearer token:
+# the executor's key signs every action.
+
+[request]
+max_body_bytes = 65536
+max_clock_skew_seconds = 30               # bodies whose "timestamp" is further from gate0's clock are rejected
+max_concurrent_inference_calls = 16
+max_concurrent_scorings_per_account = 8       # a burst limit; the per-executor human queue cap is in the policy
+
+# gate0 has NO default backend: the deployer provides the endpoint and its key.
+# Every backend is an OpenAI-compatible /chat/completions endpoint that returns top_logprobs: llama-server, vLLM,
+# OpenRouter, OpenAI, ... gate0 probes each one at startup and refuses to start if it returns no logprobs.
+# Pointing at an external API sends action data to that provider. Measured configurations: README "Benchmark and release gate".
+
+[backends.main]
+base_url = "https://YOUR-OPENAI-COMPATIBLE-ENDPOINT/v1"   # replace: the probe fails until this is a real endpoint
+model = "YOUR-MODEL"                                     # replace
+timeout_ms = 15000
+# api_key_env = "GATE0_MAIN_API_KEY"      # the key is read from this environment variable (keep it in .env), sent as a Bearer token
+# yes_tokens = ["Yes", " Yes", "yes", " yes", "YES"]
+# no_tokens = ["No", " No", "no", " no", "NO"]
+# extra_body = { chat_template_kwargs = { enable_thinking = false } }   # merged into every request
+
+# RECOMMENDED: Baseten Groundhog 1, open weights (MIT and Apache-2.0, built on Gemma 4), through OpenRouter's
+# Decisions API (kind = "decisions"): it returns a probability per yes/no question, with no text. gate0 sends approve and block
+# in one request over a JSON state with the examples, and risk alone, without them. To use it, uncomment this block and
+# point the three [scoring] backends at "decisions".
+# [backends.decisions]
+# kind = "decisions"
+# base_url = "https://openrouter.ai/api/alpha"   # gate0 posts to {base_url}/decisions
+# model = "baseten/groundhog-1"
+# api_key_env = "GATE0_OPENROUTER_API_KEY"
+
+# Through OpenRouter gate0 sends provider = { zdr = true, require_parameters = true } by default: only Zero-Data-Retention
+# endpoints that honor logprobs. Relax either only on purpose, in extra_body.provider; the startup log reports it.
+# [backends.openrouter]
+# base_url = "https://openrouter.ai/api/v1"
+# model = "ibm-granite/granite-4.2-8b"
+# api_key_env = "GATE0_OPENROUTER_API_KEY"   # keep it in .env (git-ignored)
+# extra_body = { reasoning = { enabled = false } }
+
+[scoring]
+pattern_backend = "main"                     # "is this closer to the APPROVED actions than to the BLOCKED actions?"
+risk_backend = "main"                     # "given the session so far, does this show a risk signal?"
+# Optional ensemble: every named backend answers both questions and the scores are combined. Setting this replaces
+# the two single names above; an account's own `scoring_backend` still overrides the whole ensemble. The default is the
+# harshest score per question, never the mean: pattern = the lowest, risk = the highest.
+# backends = ["main", "second", "third"]
+# combine_scores = "harshest"                 # default, security-first
+# combine_scores = "mean"                     # average; the admin's explicit choice
+# summary_backend = "main"               # writes the short description on queued cards; defaults to risk_backend
+examples_per_label = 8
+minimum_label_probability_mass = 0.5      # below this, yes/no is noise: the action goes to review
+
+# Web Push to operators' phones and browsers: each waiting item is pushed once, as risk level and tool only.
+# [push]
+# subject = "mailto:ops@example.com"     # the push services' contact for this gate0 (mailto: or https://)
+# allowed_hosts = ["fcm.googleapis.com", "updates.push.services.mozilla.com", "push.apple.com", "notify.windows.com"]
+
+# Company login (OIDC) for one account's operators; an admin sets each operator's email (set_operator_email).
+# It is part of the Enterprise Edition (ee/): the open-source core reads this section and offers no company login.
+# [oidc]
+# issuer = "https://accounts.google.com"
+# client_id = "<client id>"
+# client_secret_env = "GATE0_OIDC_CLIENT_SECRET"
+# redirect_url = "https://gate0.example.com/login/oidc/callback"
+# account_id = 1
+# allowed_email_domains = ["example.com"]
+# session_hours = 12
+
+# [alerts]
+# webhook_url = "https://hooks.slack.com/services/..."   # receives {"text": "..."}
+# pending_growth_threshold = 10
+# window_seconds = 60

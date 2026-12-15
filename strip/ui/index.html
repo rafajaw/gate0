@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>gate0 strip</title>
+<meta name="description" content="gate0: A security gate for sensitive actions that learns from your decisions and keeps a human in the loop.">
+<link rel="stylesheet" href="strip.css">
+</head>
+<body>
+<div id="shell" class="shell">
+  <div id="count" class="count-badge hidden" title="actions waiting"></div>
+  <div class="viewport">
+  <div id="stage" class="stage">
+  <div id="bar" class="bar">
+    <button id="block" class="decide block" disabled>BLOCK<span class="hold">BLOCK</span></button>
+    <div id="middle" class="middle" title="click for the full action">
+      <span id="risk-level" class="chip"></span>
+      <span id="actor" class="actor" title="the actor that sent this action, from the signed policy file"></span>
+      <span id="tool" class="tool"></span>
+      <span id="summary" class="summary"></span>
+      <span id="toggle-hint" class="toggle-hint">▾ details</span>
+      <span id="notice" class="notice hidden" role="status"></span>
+    </div>
+    <span id="countdown" class="countdown"></span>
+    <button id="approve" class="decide approve" disabled>APPROVE<span class="hold">APPROVE</span></button>
+  </div>
+  <div id="details" class="details hidden">
+    <div class="head-row"><div class="label">the action · untrusted</div><button type="button" class="theme-toggle" data-theme-toggle aria-label="Dark look" aria-pressed="false" title="Switch to the dark look"><svg viewBox="0 0 24 24" aria-hidden="true"><mask id="moon-bite-details"><rect x="-4" y="-4" width="32" height="32" fill="#fff"/><circle class="moon-bite" cx="27" cy="5" r="7" fill="#000"/></mask><g mask="url(#moon-bite-details)"><circle class="sun-core" cx="12" cy="12" r="5" fill="currentColor"/></g><g class="sun-rays" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></g></svg></button></div>
+    <pre id="body" class="block-text"></pre>
+    <div id="context-section" class="hidden">
+      <div class="label">its context · untrusted</div>
+      <pre id="context" class="block-text"></pre>
+    </div>
+    <div class="label">generated description · may be wrong</div>
+    <div id="full-summary" class="text"></div>
+    <div class="label">earlier in this session · untrusted · newest first</div>
+    <div id="trail" class="trail"></div>
+  </div>
+  </div>
+  </div>
+  <div id="setup" class="setup hidden">
+    <div class="head-row"><div class="label">Connect this strip to gate0</div><button type="button" class="theme-toggle" data-theme-toggle aria-label="Dark look" aria-pressed="false" title="Switch to the dark look"><svg viewBox="0 0 24 24" aria-hidden="true"><mask id="moon-bite-setup"><rect x="-4" y="-4" width="32" height="32" fill="#fff"/><circle class="moon-bite" cx="27" cy="5" r="7" fill="#000"/></mask><g mask="url(#moon-bite-setup)"><circle class="sun-core" cx="12" cy="12" r="5" fill="currentColor"/></g><g class="sun-rays" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></g></svg></button></div>
+    <input id="url" placeholder="https://gate0.example.com" spellcheck="false" autocomplete="off">
+    <input id="token" type="password" placeholder="operator token g0_…" autocomplete="off">
+    <input id="pending-token" type="password" placeholder="pending token from the owner (only to claim a key)" autocomplete="off">
+    <select id="claim-kind" aria-label="the key the pending token claims">
+      <option value="device">claim with this device's key</option>
+      <option value="security-key">claim with my security key (~/.ssh/id_ed25519_sk)</option>
+      <option value="wallet">claim with a Bitcoin wallet</option>
+      <option value="ethereum-wallet">claim with an Ethereum wallet</option>
+    </select>
+    <input id="wallet-address" class="hidden" placeholder="wallet address bc1…" spellcheck="false" autocomplete="off">
+    <div class="device-key">This device's key: <b id="device-kid"></b> <button type="button" id="copy-device-key" class="copy" title="copy the full public key, the line the owner adds to the signed policy file">copy public key</button></div>
+    <button id="save" class="save">Connect</button>
+    <div id="setup-error" class="setup-error"></div>
+  </div>
+  <div id="wallet" class="wallet hidden">
+    <div id="wallet-title" class="label"></div>
+    <div id="wallet-summary" class="summary-grid"></div>
+    <div id="wallet-cut" class="cut hidden">
+      <div class="label">the line is cut · the full arguments</div>
+      <pre id="wallet-arguments" class="block-text"></pre>
+      <div class="summary-grid"><span>sha256</span><b id="wallet-check" class="hash"></b></div>
+      <div class="wallet-buttons"><button id="wallet-copy-body" class="ghost">Copy the exact body</button></div>
+      <div class="text muted">Check this hash elsewhere before you sign.</div>
+    </div>
+    <div class="label">the exact text you sign</div>
+    <textarea id="wallet-message" class="block-text" readonly rows="3" aria-label="the exact text to sign"></textarea>
+    <div id="wallet-instructions" class="text"></div>
+    <textarea id="wallet-proof" rows="3" placeholder="paste the wallet's signature" spellcheck="false" aria-label="the wallet's signature"></textarea>
+    <div id="wallet-remaining" class="text"></div>
+    <div class="wallet-buttons"><button id="wallet-copy" class="ghost">Copy the message</button><button id="wallet-cancel" class="ghost">Cancel</button><button id="wallet-send" class="save">Send the signature</button></div>
+  </div>
+  <div id="toast" class="toast hidden"></div>
+</div>
+<script src="strip.js"></script>
+</body>
+</html>

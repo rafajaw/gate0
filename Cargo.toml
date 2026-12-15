@@ -1,0 +1,97 @@
+# The workspace: the core library (core/), the binary (this package) and, behind the `ee` feature, the Enterprise Edition (ee/).
+[workspace]
+members = [".", "core", "ee"]
+# The Enterprise Edition is built only on request: cargo build --features ee.
+default-members = [".", "core"]
+
+# Every third-party crate of the workspace, with its one-line reason in DEPENDENCIES.md.
+[workspace.dependencies]
+gate0-core = { path = "core" }
+gate0-ee = { path = "ee" }
+bip322 = "=0.0.12"
+bitcoin = "=0.32.102"
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc"] }
+ed25519-dalek = "3.0.0"
+getrandom = "0.4.3"
+http-body-util = "0.1.5"
+hyper = { version = "1.13.0", features = ["server", "http1"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa87"] }
+ring = "0.17.14"
+secp256k1 = { version = "=0.29.100", features = ["recovery"] }
+rustls = { version = "=0.23.47", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.1"
+sha3 = "0.11"
+slh-dsa = { version = "=0.2.0", default-features = false, features = ["zeroize"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "io-std", "process", "macros", "signal"] }
+tokio-postgres = { version = "0.7.18", features = ["with-serde_json-1"] }
+toml = "1.2.3"
+webpki-roots = "1.0.12"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[package]
+name = "gate0"
+version = "0.1.0"
+edition = "2024"
+description = "A security gate for sensitive actions that learns from your decisions and keeps a human in the loop."
+repository = "https://github.com/rafajaw/gate0"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[[bin]]
+name = "gate0"
+path = "src/main.rs"
+
+[[bin]]
+name = "gate0-demo-tickets"
+path = "demo/tickets_mcp.rs"
+
+[[bin]]
+name = "gate0-demo-backend"
+path = "demo/fake_backend.rs"
+
+[[bin]]
+name = "gate0-hook"
+path = "src/hook.rs"
+
+# `ee` links the Enterprise Edition (ee/, Elastic License 2.0) into the binary. It is off by default: the core is complete without it.
+[features]
+ee = ["dep:gate0-ee"]
+
+[dependencies]
+gate0-core.workspace = true
+gate0-ee = { workspace = true, optional = true }
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+bip322.workspace = true
+ed25519-dalek.workspace = true
+ring.workspace = true
+secp256k1.workspace = true
+tokio-postgres.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true
+
+[profile.release]
+strip = true
+
+# SLH-DSA signs on every action, and its generic code is compiled into gate0-core. Unoptimized, one signature takes
+# seconds, which the tests cannot wait for; with the dependencies optimized and the core lightly so, it takes what a
+# release build takes.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.gate0-core]
+opt-level = 1

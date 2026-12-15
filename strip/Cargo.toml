@@ -1,0 +1,21 @@
+[package]
+name = "gate0-strip"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "gate0's always-on review strip: a thin top-center window that slides down when an action waits for a human."
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+gate0-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[workspace]

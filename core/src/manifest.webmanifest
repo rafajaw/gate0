@@ -1,0 +1,10 @@
+{
+  "name": "gate0 ops room",
+  "short_name": "gate0",
+  "description": "A security gate for sensitive actions that learns from your decisions and keeps a human in the loop.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#07090d",
+  "theme_color": "#07090d",
+  "icons": [ { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" } ]
+}

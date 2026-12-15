@@ -1,0 +1,12 @@
+/target
+/ops/secrets/
+*.local.toml
+*.key
+*.local.json
+.env
+.env.*
+/models/
+/strip/target/
+/strip/gen/
+/ops/ledger/node_modules/
+/ops/ledger/dist/

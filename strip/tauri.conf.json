@@ -1,0 +1,27 @@
+{
+  "productName": "gate0-strip",
+  "version": "0.1.0",
+  "identifier": "dev.gate0.strip",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "strip",
+        "title": "gate0",
+        "width": 680,
+        "height": 64,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "transparent": true,
+        "resizable": false,
+        "skipTaskbar": true,
+        "focus": false,
+        "visible": false,
+        "shadow": false
+      }
+    ],
+    "security": { "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost" }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.png"], "shortDescription": "A security gate for sensitive actions that learns from your decisions and keeps a human in the loop." }
+}

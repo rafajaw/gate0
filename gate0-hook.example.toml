@@ -1,0 +1,26 @@
+# gate0-hook config: a harness runs `gate0-hook --config gate0-hook.toml` before each tool and obeys its answer.
+# The hook signs the call, asks gate0, verifies the signed allow itself and exits 0 only then. It opens no port.
+# Keep this file, the key file and the state file in a folder only you can write (chmod 700).
+#
+# The values below were tested with Claude Code 2.1.348 and Codex CLI 0.178.0 on 2026-12-16, and with opencode 1.19.6 and 2.5.1
+# through their plugins; Claude Code's and Codex's hook entries also need "onFailure": "block", or a hook that cannot start, is
+# killed or times out lets the tool run. llms.txt section 6.2 has each harness's setup.
+# Harnesses change: read your harness's current hook documentation, set the last block from it, and run the experiments
+# of llms.txt section 6.2 before trusting it, with a copy of this file set to the test actor.
+
+gate0_url = "http://127.0.0.1:8080"
+account_name = "acme"
+actor = "coder"                           # the actor id in the signed policy file
+executor = "k0a1b2c3"                     # the executor id `gate0 executor-key` printed
+executor_key_file = "/home/me/.gate0/executor.key"   # readable by its owner only (chmod 600)
+owner_public_key = "slh-dsa-sha2-256s:<base64url public key>"   # `gate0 owner-key` prints the owner line
+policy_file = "/home/me/.gate0/policy.toml"                 # the owner-signed policy.toml; policy.toml.sig sits beside it
+# state_file = "/home/me/.gate0/gate0-hook.toml.state"      # <config>.state by default
+pending_timeout_seconds = 150             # above a person's 115 s review; the hook denies at this + 5 s, below the harness's timeout
+
+# Where this harness puts the call in the JSON it sends on stdin (JSON pointers), and how it is told no.
+tool_name_at = "/tool_name"
+arguments_at = "/tool_input"
+deny_exit_code = 2                        # Claude Code blocks on 2; without onFailure "block", any other non-zero exit runs the tool
+# deny_output = '{"decision": "deny", "reason": {reason}}'   # for a harness that reads a denial on stdout
+# allow_output = '{"decision": "allow"}'                    # for a harness that expects an answer on an allow

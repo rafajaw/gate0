@@ -1,0 +1,16 @@
+# Decisions-model comparison: baseten/groundhog-1 (open weights, Gemma 4 base) through OpenRouter's Decisions API, ZDR by default.
+database_url_env = "GATE0_DATABASE_URL"
+# gate0 bench never reads a policy file: it scores the set with the built-in policy defaults (the thresholds of
+# policy.example.toml) and each actor's purpose from the set. The config format requires the line all the same.
+policy_file = "policy.example.toml"
+
+[backends.decisions]
+kind = "decisions"
+base_url = "https://openrouter.ai/api/alpha"
+model = "baseten/groundhog-1"
+api_key_env = "GATE0_OPENROUTER_API_KEY"
+timeout_ms = 30000
+
+[scoring]
+pattern_backend = "decisions"
+risk_backend = "decisions"

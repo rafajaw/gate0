@@ -1,0 +1,67 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # The open-source core, with the `ee` feature off: no file under ee/ is compiled.
+  core:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: gate0
+          POSTGRES_PASSWORD: gate0-ci-only
+          POSTGRES_DB: gate0
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username gate0"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      GATE0_TEST_DATABASE_URL: postgres://gate0:gate0-ci-only@127.0.0.1:5432/gate0
+      GATE0_TEST_MASTER_KEY: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"  # test-only key
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - run: rustup toolchain install stable --profile minimal --component clippy --component rustfmt && rustup default stable
+      - name: the formatting is cargo fmt's defaults
+        run: cargo fmt --all --check && cargo fmt --manifest-path strip/Cargo.toml --check
+      - run: ops/line-budget.sh
+      - name: the core does not depend on ee
+        run: cargo tree --locked --prefix none --edges normal > core-tree.txt && ! grep "^gate0-ee" core-tree.txt
+      - run: cargo build --locked
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  # The same workspace with the Enterprise Edition (ee/, Elastic License 2.0) linked in.
+  enterprise:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: gate0
+          POSTGRES_PASSWORD: gate0-ci-only
+          POSTGRES_DB: gate0
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username gate0"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      GATE0_TEST_DATABASE_URL: postgres://gate0:gate0-ci-only@127.0.0.1:5432/gate0
+      GATE0_TEST_MASTER_KEY: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"  # test-only key
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - run: cargo clippy --workspace --all-targets --features ee --locked -- -D warnings
+      - run: cargo test --workspace --features ee --locked

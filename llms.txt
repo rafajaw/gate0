@@ -1,0 +1,1126 @@
+# gate0
+
+> gate0 is a security gate for sensitive actions that learns from your decisions and keeps a human in the loop. An **actor** — an AI agent and the shell commands it runs, a script or automation, a device controller, or a person — asks to call a tool. Before the call runs, gate0 decides whether it may: **approve**, **block**, **delay** it so a person can stop it, or send it to a **person**. An approval is signed, and the side that runs the tool runs it only with a valid approval for exactly those bytes, once.
+
+Every account is **owner-only**. The owner holds an owner key and signs one policy file; the server never creates, holds, or signs with the owner key. The server and every executor receive only the owner's **public** key and the signed file. There is no unsigned fallback and no second policy store. A hosted service, if one exists, never creates the owner key: the customer generates it and gives the service only its public line.
+
+This page is the complete integration contract. Every error body is `{"error": "...", "fix": "..."}`: read the `fix`, it says what to change. `HTTP-API.md` lists every route, header and field.
+
+**An agent installing gate0 on its user's machine:** read section 6 whole and follow it in order. You onboard your user as you go, and it ends with experiments your user approves and blocks, which you must pass before you tell them gate0 protects them.
+
+Four rules hold on every path:
+
+1. **Fail closed.** An error, a timeout, a backend failure, an unknown state or an ambiguity ends in a block or a person's review, never in an automatic allow.
+2. **Scores never reach the actor.** The answer carries allow, block, delayed or wait. The scores appear only in the admin API and the human clients.
+3. **gate0 judges calls, never tool outputs.** No output is stored, shown to a model, or accepted in an action. `previous` carries only the identity and failure flag of earlier calls.
+4. **Every allow is single use and expires.** It names the exact body bytes, which carry a fresh nonce, and the executor must run it once, before `exp`.
+
+## 1. The action request
+
+### 1.1 The body
+
+Send one JSON object as the **exact bytes** that are hashed and signed. Only these six fields are accepted; an `actor`, `executor`, `target` or any other field is `400`, and so is a field that appears twice, at the top level or in a `previous` entry.
+
+| Field | Type | Required | Rule |
+|---|---|---|---|
+| `tool` | string | yes | 1 to 64 ASCII letters, digits, `.` or `_`. It enters the signed decision a person may read, so no other character is accepted. `gate0 proxy` turns every other character of an upstream name into `_`. |
+| `args` | any JSON | no | The tool's arguments. |
+| `context` | string | no | What led to the call, such as the user's request. It is scored too. |
+| `timestamp` | integer | yes | Current Unix time in seconds, as a plain decimal JSON integer: no sign, no leading zero, no fraction, no exponent. gate0 rejects a body more than 30 s from its clock. |
+| `nonce` | string | yes | 32 to 128 characters of hex or base64url from a secure random source (32 hex characters = 128 bits), new for every action. It is inside the body, so the body's SHA-256 names this one submission. |
+| `previous` | array | no | At most 8 earlier calls this one follows, each `{"action": "<sha256>/<nonce>", "is_error": false}`. `action` is the earlier action's identity: the lowercase hex SHA-256 of its exact body bytes, a `/`, and the nonce it was submitted with. Both parts must name an action the **same executor key** submitted, or the request gets `400`. |
+
+Write the top-level keys, `tool` and `nonce` as plain JSON strings without escapes: they are checked after decoding, and a person can approve only a body whose top-level keys are plain strings (section 2.3). Send `args` even when it is empty (`{}`) if a person may need to approve the call.
+
+Never send a tool's output. A `previous` entry with a `result` field is refused with `400`, not stripped: the stored bytes stay exactly the signed bytes. gate0 judges each call by the calls that led to it, never by what a tool returned.
+
+The body's identity is `(sha256, nonce)`: `sha256` is the lowercase hex SHA-256 of the exact body bytes. A nonce is accepted once per account, forever; a second submission with it gets `409`.
+
+### 1.2 The executor key and the action message
+
+The executor's key is the credential: there is no bearer token on this path. The private key stays in the executor (`gate0-hook`, `gate0 proxy` or the integrator's code).
+
+The signed policy file names the executor key and its type. The default is SLH-DSA-SHA2-128s (`slh-dsa-sha2-128s`), which `gate0 executor-key --out executor.key` writes; the hybrid `nistp384+mldsa87` is available for a deployment that needs ML-DSA-87, and an opt-in legacy type may be named in `allowed_key_types_without_post_quantum` (section 4.4). The executor id is `k` plus the first seven hex digits of the key id (`k-210b088cc8512370` is executor `k210b088`).
+
+The account name and the actor and executor ids are handles: an ASCII letter, then up to seven ASCII letters, digits or `_` (1 to 8 characters). gate0 refuses any other name where it is first given. No account may be named `action` or `poll` (case-insensitive).
+
+Sign this exact UTF-8 message, with `|` separators and the `nonce` and `timestamp` from the body:
+
+```
+gate0-v1|<account>|action|<actor>|<executor>|<kid>|<sha256>|<nonce>|<timestamp>
+```
+
+The account name comes first, before the verb. Copy every field exactly: the account, actor and executor handles as given, the `kid` with its `k-`, the SHA-256 in lowercase hex, and the `nonce` and `timestamp` as they are in the body. No signed message in gate0 ends with a newline: sign the UTF-8 bytes of the line alone, even where a command prints one. The `kid` is inside the signed message even though it travels as a header, and the nonce is inside the JSON: changing either invalidates the signature (`401`) before the nonce is claimed. A captured request cannot be replayed under a new nonce or key id.
+
+### 1.3 Submit
+
+`POST /v1/action` with the header `x-gate0-kid: <kid>` and a body of two parts: the signature, a newline (`\n`, one byte), then the action's exact JSON:
+
+```
+<signature>
+{"tool":"db.query","args":{"sql":"select 1"},"timestamp":1764100000,"nonce":"…"}
+```
+
+- The signature is the key's own form (section 3.2): base64url with no padding for SLH-DSA (10,475 characters for SLH-DSA-SHA2-128s); `<192 hex P-384 r||s>.<base64url ML-DSA-87 signature>` for the hybrid; 128 lowercase hex for an opt-in Ed25519 key.
+- `sha256` in the signed message is the SHA-256 of the JSON alone, the bytes after the first newline. Those bytes are what gate0 stores, scores and names in its answer.
+- The signature travels in the body because a post-quantum signature is too long for an HTTP header behind common proxies (nginx and Apache refuse a header line over 8 KB by default). `x-gate0-signature` is not read.
+- Send `Content-Type: text/plain; charset=utf-8`; gate0 does not read it.
+
+By default the request stays open until the decision: at most the actor's review window plus 2 s after gate0 routes it to a person (117 s with the example's 115 s window), and still undecided it answers `504`. Scoring and the network add to that. A caller that cannot hold a connection sends `Prefer: respond-async`; gate0 then answers at once with `202` while a person reviews it, and the caller polls (section 1.5).
+
+**Sessions.** gate0 chains one executor key's actions into a session, which ends after `session_ends_after_idle_seconds` (1800 in the example) without an action. The session comes from the key and the clock only: there is no session field and the actor cannot choose one. The risk question and each operator card see the last 10 steps.
+
+### 1.4 The decision response
+
+Only an allow is signed: it is the one answer that lets an action run. A block and a waiting answer carry no signature.
+
+**`200`, an allow** (final, signed):
+
+```json
+{"allow": true, "retry_ms": 0, "sha256": "…", "nonce": "…", "exp": 1764100060, "kid": "k-…", "sig": "…", "account": "acme"}
+```
+
+Run the action once, before `exp` (Unix seconds), after the checks of section 2. gate0's own allow carries `kid` and `sig`, the machine key over the decision line. An operators' allow carries instead `"approvals": [{"kid": "…", "sig": "…"}, …]`, one per approving operator, each over the same approval line (section 2.3), so you count the quorum yourself. Every answer for the same action carries the same signatures.
+
+**`200`, a block** (final, unsigned): `{"allow": false, "retry_ms": 0, "sha256": "…", "nonce": "…", "account": "acme"}`. Do not run it; the decision is final for this submission.
+
+**`202`, not decided yet** (unsigned). Do not run anything; ask again after `retry_ms`:
+
+- with `delayed_until`: gate0 delayed an allow at medium risk. Unless a person blocks it first, it can run from `delayed_until` (Unix seconds, also in `exp`), when you poll the same `sha256`/`nonce` again and verify the allow; nothing runs it for you. People may release it early, and then your next poll gets the allow. Tell your user when it can run. The same answer comes with or without `Prefer: respond-async`.
+- without it: a person is reviewing it. This answer is only for a caller that sent `Prefer: respond-async`. The review deadline is `exp`, never later than the body's `timestamp` plus the actor's review window, after which no approval could be used; an unanswered review becomes a block.
+
+`sha256`, `nonce` and `account` echo the submission; verify all three. A forged block or `202` can only stop or hold a call, never run one; treat any answer that is not a verified signed allow as "do not run". Scores are never in the response.
+
+`retry_ms` is `0` for a final decision and `> 0` while waiting; an error body carries it only when retrying helps.
+
+### 1.5 Poll
+
+Only the executor key that submitted an action can read its decision:
+
+`POST /v1/action/<sha256>/<nonce>` with `x-gate0-kid` and a body that is the signature and one newline, over:
+
+```
+gate0-v1|<account>|poll|<actor>|<executor>|<kid>|<sha256>|<nonce>
+```
+
+The answer has the same shape as `POST /v1/action`: `200` with a signed allow or an unsigned block, or `202` while it waits, with `retry_ms`, the review deadline or `delayed_until` in `exp`. The poll message names only the action, so sign it once and send the same signature with every poll of that action. Polling faster than half `async_poll_every_seconds` gets `429` with `retry_ms`. Another account or another executor key gets `404`, not the decision.
+
+A delayed action must be picked up within one hour of its release, when its delay ended or when people released it early; poll promptly. After that the poll gets `410` and the actor must submit the action again. Its approval lasts `machine_approval_lasts_seconds` from the first pickup; a later poll returns the same `exp`, never a new one.
+
+### 1.6 Status codes
+
+| Status | Cause |
+|---|---|
+| `400` | No signature line before the JSON, bad JSON, an unknown body field, a bad tool name, nonce, timestamp, `previous`, signature or key-id shape. |
+| `401` | The key id is unknown or retired, or the action or poll signature does not verify. |
+| `202` | Not decided yet: a person is reviewing it, or it is delayed until `delayed_until`. Do not run it; ask again after `retry_ms`. |
+| `404` | The poll names no action this executor key submitted. |
+| `409` | The nonce was already used by another action of this account. |
+| `410` | A released delayed action was not picked up within an hour. |
+| `413` | The JSON after the signature line is over `max_body_bytes` (64 KiB by default). The signature line does not count. |
+| `429` | This executor's human queue is full (`waiting_actions_limit`, 100 in the example), or the account is scoring too many actions at once, or a poll is too fast. `retry_ms` is given. Auto-decided actions still pass when the queue is full. On a submission it means gate0 did not take the action: do not poll it, and submit a new action (a new nonce) later. On a poll, poll slower. Never resubmit an action whose effect may already have happened. |
+| `503` | gate0's database is unavailable. Do not run the action. |
+| `504` | The held request ended before a final decision. Do not run the action; an unanswered review is blocked. |
+
+## 2. Verify before you run
+
+The executor is whatever performs the action: `gate0-hook`, `gate0 proxy`, a tool server, or your own code. Before running, check all of these:
+
+1. `allow == true`.
+2. `sha256` equals the SHA-256 of the exact bytes you are about to execute (they carry your nonce), and `nonce` is yours.
+3. `account` is your account's name.
+4. `exp` is in the future.
+5. The proof verifies, in exactly one of two forms. gate0's own allow carries `kid` and `sig`: a `[machine]` key's signature over the decision line (section 2.1), for a tool the file lets the machine approve and that the actor's own rule lets gate0 decide (`allow` or `gate`, never `human` or `block`). A people's allow carries `approvals`, a list of `{kid, sig}`: operator keys the file names for this actor and tool, each over the approval line (section 2.3), from at least `approvals_required` distinct operators. Refuse an answer with both forms, neither, or a malformed one, and check each key with the type the owner-signed file gives it (section 3).
+6. Run exactly once, before `exp`. The nonce is the single-use control; a second submission with it gets `409`. An operator's later correction cannot recall an allow the executor already holds, so run it before it expires.
+
+### 2.1 The decision line (the machine key)
+
+gate0 signs its own allow with the account's machine key, over one line:
+
+```
+gate0 APPROVE <tool> (0x<sha256>) until <YYYY-MM-DD HH:MM:SS> UTC [<account>]
+```
+
+- `<tool>` is the body's tool, taken from your own call, never from the answer.
+- `<sha256>` is the lowercase hex SHA-256 of the exact body, so a person can hash the body and compare.
+- `until` is `exp` written from the number as UTC. Never parse the text to get the number; format the number into the text.
+- The `kid` names the key to verify with and is not signed: a signature verifies only under the key that made it.
+
+gate0 signs nothing else: a block, a pending answer and a delay are unsigned.
+
+### 2.2 Which key signed
+
+An allow is signed one of two ways:
+
+- **gate0's own allow:** `kid` and `sig`, where `kid` is **the machine key** in `[machine] keys` of the signed file. Verify `sig` over the decision line above. The machine key may approve alone **only** a tool its `[machine] may_approve_tools` patterns name **and** the actor's own `tools_go_to` sends to `allow` or `gate`. A tool the actor sends to `human` needs operators' approvals, and one it sends to `block` runs on no allow at all, whatever the machine grant says: check both yourself, so a compromised server cannot approve alone what the owner routed to a person.
+- **an operators' allow:** `approvals`, a list of `{kid, sig}`. Each `kid` must be an operator key the file names for this actor and tool; verify each `sig` over the approval line below, rebuilt from your own body, actor and deadline. Count the **distinct operators** those keys belong to, and run only when they reach the actor's `approvals_required` in the signed file: gate0's own count is not proof. The response's `exp` is the call's deadline, not a machine approval window.
+
+If a `kid` is neither, a key is not granted this actor and tool, or any one signature fails, refuse the whole answer. The machine key is not an operator, and an operator key is not the machine key.
+
+### 2.3 The operator approval line
+
+A person signs only approvals, never a block. For an operator key the line is:
+
+```
+gate0 APPROVE until <deadline as YYYY-MM-DD HH:MM:SS> UTC (<account>/<actor>): [*CHECK* 0x<sha256>] <tool> <exact arguments>
+```
+
+- `<deadline>` is the body's `timestamp` plus the actor's `human_review_lasts_seconds` in the signed file (the actor's own `[actors.<id>.policy]`, else `[account.policy]`; 115 in the example), written like `exp`. The approval lasts until then, whatever the answer carries. Refuse it once that second has passed.
+- `<actor>` is the actor the file names for your executor key.
+- `<sha256>` is the lowercase hex SHA-256 of the exact body bytes, which carry your nonce, so an approval fits that one submission and no other: not an identical call sent in the same second, by this executor or another one of the same actor.
+- `<arguments>` are the exact bytes of your body's `args` value, cut out of the body **without parsing it**: from the value's first byte to just after its last, so whitespace around the value is left out and whitespace inside it stays (in `"args" :  [1, 2]  ,` the value is `[1, 2]`). A large integer, a number's digits or a key repeated inside `args` stays exactly as sent. Every byte outside printable ASCII (0x20 to 0x7e) is written `\xNN` with two lowercase hex digits. A body whose top-level keys are not plain JSON strings, that names `args` twice, or that has no `args` cannot produce an approval line; that action cannot be approved by an operator and must be blocked or resubmitted.
+- An approval line is only built when the body is one JSON object with exactly one `args` member. Do not send duplicate top-level keys.
+
+When the line is longer than the file's `longest_line_to_sign`, keep its first `longest_line_to_sign - 14` characters and append `...[TRUNCATED]`, so the line is exactly the limit long. The hash still names the whole body, so the signer can check what was cut elsewhere. `longest_line_to_sign` is 256 to 640 characters; 256 is the default. At the longest names the line still shows the whole tool and the start of the arguments.
+
+Everything before the first `: ` is gate0's, and the actor's request comes last. A `[` right after that colon is always gate0's warning, because a tool name cannot hold one.
+
+Run each approval once, before its deadline. An executor that needs idempotent actions keys them on the body's `timestamp` and `nonce`.
+
+The operator's own `kid` and `signature` are sent to `decide_action`; the server rebuilds the same line from the stored body, actor and deadline and verifies it there. The signature is the operator key type's form: P-384 hex, SLH-DSA base64url, hybrid dot-joined, Ed25519 hex, a base64 BIP-322 proof with the wallet's `address`, a `0x` EIP-191 signature with the wallet's `address`, a WebAuthn assertion, or the armored `ssh-keygen -Y sign -n gate0` output.
+
+### 2.4 The executor rebuilds and verifies
+
+`gate0-hook` and `gate0 proxy` read `owner_public_key` and `policy_file` (both required), verify the policy file's signature against the pinned owner key, and trust only keys in that file. They never fall back to keys fetched from `/.well-known/gate0-keys`. They keep the version, hash, signer and owner they accepted in their state file (section 6.5), so a restart never accepts an older file and still loads the file that handed the account over.
+
+For an approved action the executor:
+
+1. checks `sha256`, `nonce` and `account` against its own body, and that the file names its own executor key for its actor;
+2. for operators' `approvals`, and no top-level `kid` or `sig`: finds each `kid` among the actor's operator keys whose role grants the tool, rebuilds the approval line from its own body, actor and deadline, verifies every signature, and counts the distinct operators against the actor's `approvals_required`;
+3. otherwise, for a top-level `kid` and `sig`, and no `approvals`: finds `kid` in `[machine] keys`, checks that the tool is in `may_approve_tools` and that the actor's rule for it is `allow` or `gate`, and rebuilds and verifies the decision line;
+4. refuses any other shape;
+5. lets the call run only after all of this passes.
+
+A file that does not verify blocks the call; an invalid file never authorizes anything.
+
+**Quorum.** The file's `[actors.<id>]` names `approvals_required` and `blocks_required`. The server keeps each vote with its proof, counts the latest vote of each operator and decides in the same transaction once one side reaches its threshold. The allow carries every approving operator's signature over the same approval line (`approvals`); the executor verifies each key against the file and counts the distinct operators itself, so a server that lies about the count cannot run the call. An operator the actor does not name does not see the card and gets `403` on `decide_action`.
+
+## 3. Keys and signatures
+
+### 3.1 Key identity
+
+A key is `<type>:<material>`. Its `kid` is `k-` plus the first 16 hex characters of the SHA-256 of `<type>:<material>`, never chosen. The wallet types instead hash the canonical address under a domain separator:
+
+- `bip322`: SHA-256 of `gate0-v1|bip322-address|<canonical address>`, where the canonical address is the address trimmed, parsed as a Bitcoin address and written back: Bech32 in lowercase, Base58 with its case kept.
+- `eip191`: SHA-256 of `gate0-v1|eip191-address|<lowercase 0x address>`.
+
+The material is normalized before it is hashed, so one key has one kid however the file spells it: an Ed25519 key given as hex, base64 or an OpenSSH blob is hashed as 64 lowercase hex, and a passkey given as its point or its SPKI as its site and lowercase uncompressed point. The executor id is `k` plus the kid's first seven hex digits. One key material belongs to one place: the signed file refuses the same material twice, and one executor key is active per actor and executor.
+
+### 3.2 Key types
+
+| Type | Public material | Signature | Use |
+|---|---|---|---|
+| `slh-dsa-sha2-128s` | the FIPS 205 public key (`PK.seed` then `PK.root`, 32 bytes) in base64url with no padding | the FIPS 205 signature (7856 bytes) in base64url with no padding | The default of gate0's own keys that sign on every action: the machine decision key, executor keys and software operator keys. Pure SLH-DSA (FIPS 205 `slh_sign`, not a pre-hash) under the context `gate0-v1`, hedged with fresh randomness. |
+| `slh-dsa-sha2-256s` | the same, 64 bytes | the same, 29792 bytes | The default owner key and the Enterprise license key, which sign rarely; same rules as the 128s set. |
+| `nistp384+mldsa87` | standard base64 of the OpenSSH `ecdsa-sha2-nistp384` public-key blob, a `.`, and the base64url ML-DSA-87 public key (2592 bytes) | 96-byte P-384 `r‖s` in 192 lowercase hex, a `.`, and the base64url ML-DSA-87 signature (4627 bytes) | The hybrid, for a deployment that needs ML-DSA-87 (it may be any of gate0's own keys). Both halves sign the same line; both must verify. ML-DSA signs under the context `gate0-v1`. |
+| `nistp384` | standard base64 of the OpenSSH `ecdsa-sha2-nistp384` public-key blob (97-byte uncompressed point inside) | ECDSA over SHA-384 of the line: `r` then `s`, each a 48-byte big-endian integer, 192 lowercase hex in all; gate0 adds no low-`s` rule | A person's classical key, accepted without an opt-in: browser WebCrypto or a software key. A PIV card holds such a key too, but no adapter that signs gate0's lines with one is tested yet. Not an executor or machine key. |
+| `ssh-ed25519` | 64 lowercase hex | 128 lowercase hex | Opt-in software Ed25519. Replaced by the advisory of 2026-12-02. |
+| `bip322` | the Bitcoin address as the wallet shows it; the server stores only its domain-separated hash | base64 BIP-322 generic-message proof over the line's UTF-8 bytes | Opt-in Bitcoin wallet (for example a Ledger). The address is verified against the one the signed file names; the approval carries the address beside the proof. |
+| `eip191` | the Ethereum `0x` address; the server stores only its domain-separated hash | 65 bytes `r‖s‖v` in hex with `0x`, over keccak256(`"\x19Ethereum Signed Message:\n"` + the line's UTF-8 length in decimal + the line); `v` is 27 or 28, `s` in the lower half of the order | Opt-in Ethereum wallet (`personal_sign`). The recovered address must equal the file's address, compared in lowercase; a mixed-case address must carry a valid EIP-55 checksum. |
+| `webauthn` | `webauthn:<site>:<130 hex P-256 point or base64url SPKI>` | `<authenticatorData>.<clientDataJSON>.<signature>`, each base64url | Opt-in passkey. `clientDataJSON.type` is `webauthn.get`, its `challenge` is the base64url SHA-256 of the message, its `origin` is `https://<site>` or a subdomain (`http://localhost:<port>` for `localhost`), and `crossOrigin` is not true. The authenticatorData starts with SHA-256(`<site>`) and its flags carry user-present (0x01) and user-verified (0x04). The ES256 DER signature covers authenticatorData followed by SHA-256(clientDataJSON). |
+| `sk-ssh-ed25519@openssh.com` | the base64 OpenSSH public-key blob from `id_ed25519_sk.pub` | the armored output of `ssh-keygen -Y sign -n gate0` over the message bytes (OpenSSH PROTOCOL.sshsig) | Opt-in FIDO security key. The envelope names the enrolled key and the namespace `gate0`; the inner Ed25519 signature covers SHA-256(application from the key blob), the flags (user-present set, no extensions) and the 32-bit counter plus SHA-256 of the SSHSIG signed data (PROTOCOL.u2f). |
+
+A key of any other type, or a proof that does not verify, approves nothing.
+
+The key types the NSA advisory of 2026-12-02 asks to replace are `ssh-ed25519`, `webauthn`, `sk-ssh-ed25519@openssh.com`, `bip322` and `eip191`. They are allowed only when the signed file names that type in `allowed_key_types_without_post_quantum`, and every such key is listed with the label `Not compliant with the NSA advisory of 2026-12-02`. The default list is empty: only SLH-DSA, the hybrid and P-384 are accepted, and none of them needs an opt-in. SLH-DSA's security rests on its hash function alone; it is the default because lattice and elliptic-curve schemes rest on younger or quantum-breakable assumptions. The list of legacy types and its label are gate0's own reading of that advisory. gate0's SLH-DSA, ML-DSA and P-384 code passes NIST's published test vectors; that is not a validation of this implementation, and gate0 claims no certification.
+
+### 3.3 Public decision keys
+
+`GET /.well-known/gate0-keys` publishes the account's machine decision keys:
+
+```json
+{"keys": [{"kid": "k-…", "account": "acme", "alg": "slh-dsa-sha2-128s", "public_key": "<base64url SLH-DSA public key>", "status": "active"}]}
+```
+
+A retired key stays published for 24 hours, then disappears. Pin the account's machine keys in production rather than fetching them on every start. These keys verify gate0's decision line; they are not the keys that sign operator approvals. An executor verifies approvals against the owner-signed file, not against this endpoint.
+
+## 4. The owner-signed policy file
+
+### 4.1 The file and its signature
+
+The account's only source of truth is one TOML file, `policy.toml`, whose first line is:
+
+```
+#! gate0 spec v0.5
+```
+
+Its signature is the sidecar `policy.toml.sig`, a JSON envelope:
+
+```json
+{"scheme": "slh-dsa-sha2-256s", "public_key": "<base64url SLH-DSA public key>", "signature": "<base64url SLH-DSA signature>"}
+```
+
+`scheme` is `slh-dsa-sha2-256s`, `slh-dsa-sha2-128s`, `nistp384`, `nistp384+mldsa87`, `ed25519`, `bip322` or `eip191`. `public_key` is the owner key's material; `signature` is over the UTF-8 bytes of one line built from the file itself. For version 1:
+
+```
+gate0 CREATE ACCOUNT (<account>): [*CHECK* 0x<lowercase hex SHA-256 of the exact file>] policy.toml v1
+```
+
+For every later version:
+
+```
+gate0 UPDATE ACCOUNT (<account>): [*CHECK* 0x<…>] policy.toml v<version>
+```
+
+`[*NEW OWNER* k-<16 hex>] ` appears right before `[*CHECK*` exactly when the file's `owner_key` is not the key that signed the line. The `k-` value is the kid the new owner's key derives; the file hands the account to that key. A file with no handover must not carry an `accept` signature.
+
+The `.sig` envelope for a handover also carries the new owner's consent:
+
+```json
+{"scheme":"slh-dsa-sha2-256s","public_key":"…","signature":"…","accept":{"scheme":"slh-dsa-sha2-256s","public_key":"…","signature":"…"}}
+```
+
+The `accept` signature is over the same line, made by the new owner's key. A handover without it is refused; an accept whose key is not the file's `owner_key` is refused. `accept` on a file that does not change owner is refused.
+
+The server records every accepted file. A lower version, or the same version with another hash, is refused. An executor refuses a lower or reused version, across restarts too (its state file, section 6.5). The version never goes back.
+
+The owner signs the file on the owner's machine:
+
+```bash
+gate0 policy-to-sign --file policy.toml      # prints the exact line to sign
+gate0 sign-policy --file policy.toml --key-file <a private folder>/owner.key
+```
+
+For a wallet owner, `gate0 policy-to-sign` prints the line, the wallet signs it as a BIP-322 or EIP-191 message, and `gate0 sign-policy --wallet-proof <proof>` wraps the proof and verifies it. For a handover, sign with `--signer <the current owner's typed public key, such as bip322:<address>>` and pass `--accept-key-file <new owner's key>`; a software key needs no `--signer`, which comes from its key file.
+
+### 4.2 `[account]`
+
+| Field | Type | Rule |
+|---|---|---|
+| `name` | string | The account name, 1 to 8 characters, a letter then letters, digits or `_`; not `action` or `poll` (case-insensitive). It leads every signed message and ends every decision line as `[<name>]`. |
+| `owner_key` | string | The owner's key as `<type>:<material>`: `slh-dsa-sha2-256s` (what `gate0 owner-key` writes), `slh-dsa-sha2-128s`, `nistp384`, `nistp384+mldsa87`, `ssh-ed25519`/`ed25519`, `bip322:<address>` or `eip191:0x<address>`. The type is not defaulted. |
+| `owner_kid` | string | The kid the owner key derives: `k-` plus the first 16 hex of SHA-256(`<type>:<material>`), or the wallet address hash. It must equal the kid the key derives, or the file is refused. |
+| `version` | integer | Starts at 1 and rises by one with every file the owner signs. Never goes back, never repeats with a different hash. |
+| `policy` | table | The `[account.policy]` table below. Every field is required except `allowed_key_types_without_post_quantum`. |
+
+### 4.3 `[machine]`
+
+| Field | Rule |
+|---|---|
+| `keys` | A non-empty list of gate0's machine decision keys, each `<type>:<material>`. The machine key is SLH-DSA-SHA2-128s by default, or the hybrid when the account was created with `--machine-key-type nistp384+mldsa87`; a legacy type only if the account names it in the opt-in list. `create-account` prints the key to put here. |
+| `may_approve_tools` | A non-empty list of tool patterns the machine key may approve alone: `*`, `prefix*`, or an exact tool name. Every other tool needs an operator's own signature on the approval line. |
+
+### 4.4 `[account.policy]`
+
+The core policy has 23 field names: the 22 fields in this table, plus `tools_go_to`, which every actor carries (section 4.6). In `[account.policy]` all 22 are required except `allowed_key_types_without_post_quantum`, whose absence means an empty list; an unknown field is refused. The file has no defaults: where this table gives a value, it is the one `policy.example.toml` uses, a starting point to review. The file does not carry `incoming_actions_go_to` (the review-everything switch is a database field), `routes`, `decoy_share` or the decoy reveal flags; those are the database policy's fields.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `instructions_for_the_gate` | string | The actor's purpose and limits. Both scoring questions read it. |
+| `block_when_pattern_at_or_below` | number 0–1 | At or below this pattern score the action is blocked (0.2 in the example). |
+| `allow_when_pattern_at_or_above` | number 0–1 | At or above this pattern score the action is allowed; the band between the two edges goes to a person. Must be above the block edge (0.9 in the example). |
+| `delay_when_risk_at_or_above` | number 0–1 | Medium risk starts here. An action the gate would allow at medium risk is delayed; must not exceed the high-risk edge (0.3 in the example). |
+| `delayed_actions_run_after_seconds` | integer 0–86400 | How long a delayed action waits for a person to block it. `0` lets it run at once. |
+| `ask_a_human_when_risk_at_or_above` | number 0–1 | High risk starts here; always a person, never an automatic block (0.5 in the example). |
+| `beep_on_delayed_action` | boolean | The panel and the strip beep when an action is delayed; devices with push enabled are notified too. |
+| `risks_to_look_for` | string[] | The risk categories the risk question reads. The default set has 18 (section 8.3); an account may replace it. |
+| `failed_actions_go_to` | `"human"` or `"block"` | Where an action goes when the model cannot answer. Never allow. |
+| `machine_approval_lasts_seconds` | integer 5–3600 | How long gate0's own `APPROVE` stays valid. 60 in the example. |
+| `human_review_lasts_seconds` | integer > 0 | The review deadline; overdue means block. 115 in the example. An operator approval lasts until the call's own deadline, which uses this value. |
+| `reassign_after_seconds` | integer > 0 | Enterprise team-routing reassignment timeout. |
+| `async_poll_every_seconds` | number > 0 | Seconds between polls for an actor that sends `Prefer: respond-async`. May be a fraction, such as 0.5. |
+| `review_share_of_auto_allows` | number 0–1 | Sample rate for the other automatic allows. Every medium-risk auto-allow is always sampled. |
+| `review_share_of_auto_blocks` | number 0–1 | Sample rate for score-based automatic blocks. |
+| `session_ends_after_idle_seconds` | integer > 0 | Idle session lifetime. 1800 in the example. |
+| `summarize_waiting_actions` | boolean | Opt-in generated descriptions on queued cards. |
+| `keep_tool_names_unencrypted` | boolean | Keep the tool name readable when bodies are sealed, so scoring can pick examples of the same tool. |
+| `waiting_actions_limit` | integer > 0 | The most actions one executor may have waiting for a person. 100 in the example. |
+| `scoring_backend` | string | A backend name from the server config; `""` keeps the server's own choice. |
+| `allowed_key_types_without_post_quantum` | string[] | The legacy types this account allows, one by one. Empty is the strict default. Every listed type is labelled as not compliant with the advisory of 2026-12-02. |
+| `longest_line_to_sign` | integer 256–640 | The longest approval line an operator signs. A longer line is cut behind the body's hash. 256 in the example. |
+
+### 4.5 `[operators]` and `[roles]`
+
+An operator is a person with one or more keys and exactly one role. Tools live on the role, never on the person.
+
+```toml
+[operators.alice]
+keys = ["nistp384:<base64 OpenSSH blob>", "slh-dsa-sha2-128s:<base64url public key>"]
+role = "lead"
+
+[roles.lead]
+may_approve_tools = ["*"]
+may_change = ["*"]
+```
+
+- `keys` is non-empty; every key names its type and is one token. One key material belongs to one operator. gate0's `[machine]` key is never an operator's, an executor's or the owner's key, and the owner's key is never an executor's; the owner may approve as an operator with the same key.
+- `role` names a role in the same file; an unknown role is refused. It is not the `role` of `create_operator` (section 7.5), which is the token's scope, `reviewer` or `admin`: what the person may do in the admin API. The signed role says which tools the person may approve. alice can sign in with a `reviewer` token and approve as the signed role `lead`.
+- `may_approve_tools` is a list of tool patterns this role may approve: `*`, `prefix*`, or an exact name.
+- `may_change` grants `policy.<field>` or `*`; `update_policy` is the operation that reads it. A grant for a field the signed file carries is refused when the file loads, because the owner must sign that change in a new file. Database-only fields, such as `policy.incoming_actions_go_to` and `policy.routes`, may be granted.
+
+### 4.6 `[actors]`
+
+An actor is whatever acts through gate0. Each actor names its own operators, tool rules, executor keys and quorum; there is no account-level default. An action from an actor the file does not name is refused.
+
+```toml
+[actors.support]
+operators = ["alice", "bob"]
+tools_go_to = { "*" = "block", "db.query" = "gate", "tickets.*" = "gate", "email.send" = "human" }
+executor_keys = ["slh-dsa-sha2-128s:<base64url public key>"]
+approvals_required = 2
+blocks_required = 1
+
+[actors.support.policy]
+waiting_actions_limit = 50
+```
+
+| Field | Rule |
+|---|---|
+| `operators` | Non-empty, each name once; each must exist in `[operators]`. |
+| `tools_go_to` | Required, with a `"*"` entry. Values are `block`, `gate`, `human` or `allow`. A tool goes where its exact name says first, else where the longest matching `prefix*` says, else where `"*"` says. Only an owner-signed file may say `allow`; the database's tool rules refuse `allow`. |
+| `executor_keys` | The keys that may submit this actor's actions. Each `<type>:<material>`: SLH-DSA by default (`gate0 executor-key` prints the entry), the hybrid, or a legacy type the account names. One material belongs to one actor and executor. |
+| `approvals_required` | 1 to the number of listed operators. |
+| `blocks_required` | 1 to the number of listed operators. |
+| `policy` | Optional `[actors.<id>.policy]` overrides. It may set any of the 22 `[account.policy]` fields except `allowed_key_types_without_post_quantum`; `tools_go_to` is the actor field above. The resolved actor policy passes the same checks as the account's. |
+
+### 4.7 Loading, reloading and retirement
+
+The server config requires `policy_file`; the hook and proxy configs require both `owner_public_key` and `policy_file`. A missing or invalid file stops the server at startup. There is no unsigned fallback.
+
+- `reload_config` re-reads and verifies the file, checks that it names the caller's account, then writes its version and hash, the owner it names, all executor-key changes and its audit record in one transaction; a failure leaves the database and the in-memory file exactly as they were. Startup accepts the file the same way. When the answer is lost, read `get_signers` (`policy_file.sha256`) and `list_executor_keys` before going on: loading the same version and hash again is harmless, and the next change is the next version.
+- **What the owner alone controls** is the signed file: the account, the machine's grant, the operators and their keys, the actors with their tools, keys and quorum, and the core policy. An admin controls the server's own switches beside it (`incoming_actions_go_to`, `routes`, decoys), creates operators and pending slots, retires keys and reloads the file. An admin can make gate0 stricter or take a key's authority away; only the owner can grant one.
+- The server binds the owner key on the first accepted file and follows a handover it signs. An executor pins `owner_public_key`, follows a handover, and refuses a lower or reused version; its state file keeps both across restarts (section 6.5). Update `owner_public_key` to the new owner too, so a lost state file cannot bring the old owner back.
+- An admin may retire any operator key the file names, including their own. The owner's key and the machine key cannot be retired. Adding a key needs the owner to sign a new file.
+- An admin may retire an executor key the file installed; it stops submitting actions immediately and stays retired through every reload and restart, even while the file still names it. The owner names a fresh key to replace it. A retired human key cannot claim a slot again.
+
+## 5. The owner-key ceremony
+
+The owner key is the root of the policy, not a runtime key. gate0 and every executor ever see only its public half and the signed file.
+
+- **Generate it on the owner's own machine, never on the gate0 server,** in a private folder outside any repository and outside every agent's reach.
+
+  ```bash
+  gate0 owner-key --out <a private folder>/owner.key
+  ```
+
+  This writes an SLH-DSA-SHA2-256s secret key (mode 600) and prints exactly two lines:
+
+  ```
+  owner_key = "slh-dsa-sha2-256s:<base64url public key>"
+  owner_kid = "k-<16 lowercase hex>"
+  ```
+
+  SLH-DSA is the default for the key the whole account rests on (section 3.2 says why). It signs slowly (about a third of a second), which does not matter for a file signed rarely. `--kind nistp384` writes a P-384 key a YubiKey PIV slot can also hold, and `--kind nistp384+mldsa87` the hybrid. A Bitcoin or Ethereum hardware wallet can show the line it signs on its own screen, depending on the model, its app and the message type; it is opt-in and labelled, because neither is post-quantum.
+
+- **If you are an AI agent:** never run `owner-key` or `sign-policy` yourself, and never have the owner key within your reach: no file you can read, no shell or tool that could. The user runs both on their own machine, in a terminal outside your harness, and keeps the key and its backup where you cannot reach them. You may explain the ceremony and show them the commands; you see only the public `owner_key` and `owner_kid` lines.
+- **Back the key up offline.** There is no recovery key. Losing it freezes the policy at the last accepted version.
+- **The owner key may also be an operator's key,** for a single developer with one device, such as one Ledger. A separate operator key is safer: the owner key then signs only policy files and can stay offline, while the key used for everyday approvals is the one exposed more often, and a leak of it gives away approvals, not the whole account. The two never sign the same text, so one signature cannot be read as the other.
+- **The server and the executors receive only the public `owner_key` / `owner_public_key` and `policy.toml` + `policy.toml.sig`.** The secret stays with the owner.
+- **Sign the file on the owner's machine:**
+
+  ```bash
+  gate0 sign-policy --file policy.toml --key-file <a private folder>/owner.key
+  ```
+
+  Or sign the printed line with a hardware wallet and pass `--wallet-proof`. A handover needs the new owner's `accept` signature (`--accept-key-file new.key`). The command verifies the result exactly as the server will, so a file that would be refused is never left looking signed.
+
+## 6. Installing an executor: `gate0-hook` and `gate0 proxy`
+
+The **executor** holds the actor's key, asks gate0 before each call and lets the tool run only on a verified signed allow. gate0 ships two executors; neither opens a network port:
+
+- **`gate0-hook`**, for a harness that runs a program before each tool and obeys it. Many agent harnesses have such hooks; one is supported only when it blocks the tool whenever the hook fails, and section 6.2 proves that on each one. Claude Code, Codex CLI and opencode were tested (6.2). The harness starts it once per call.
+- **`gate0 proxy`**, for an MCP client with no hooks. The client starts it in place of an MCP server, over stdin and stdout, and it starts the real server behind itself.
+
+Anything else that can be hooked (a script, a device controller, an operating system's checks) gets its own executor written from sections 1 to 3.
+
+### 6.1 How it works
+
+- The **actor** (your agent) proposes a call. The **harness** hands it to the executor before running it.
+- The executor signs the call with the actor's **executor key**, sends it to gate0, waits for the decision, and verifies gate0's **signed allow** against the **owner-signed policy file**, which names every key it may trust.
+- The harness runs the tool only when the executor says yes. A block, a wait, a delay, an answer that does not verify, an unreachable gate0, a bad config or any error is a **no**.
+- The executor is only as strong as the harness's obedience. A harness that runs the tool when the hook cannot start, crashes, times out or answers in a form it does not expect makes gate0 useless there. gate0 needs the harness set to **block the tool whenever the hook fails**; a harness with no such setting is not supported. opencode has none: a plugin that fails closed stands in for it (section 6.2), but opencode runs every tool ungated when that plugin fails to load, so it is protected only with the check, at the start of every session, that its first call shows in the feed; without that check, treat it as cooperative. Section 6.2 proves the setting works.
+
+### 6.2 Setting it up on a harness, with your user
+
+You are probably an agent installing gate0 for your user, who may not know what gate0 does or what it will look like. **The setup is also their onboarding.** Explain each step in plain words, help them set up the place where they will decide, and let them make their first decisions on your test calls: by approving and blocking those calls they learn gate0, and you prove the setup, in the same moment. Never decide for them: do not approve or block through the admin API or its MCP server, never operate the panel, the strip or their phone (no browser or computer-use tool on their screens), and never ask for, read or hold their key, their token or a pending token.
+
+**Do not trust what you remember about any harness.** Hook names, input fields, exit codes, output formats and timeouts change between versions. Read them from the harness's current documentation, or its own `--help` and settings schema, note the version you read them for, and prove every one of them by experiment.
+
+**What you need first:** gate0's URL and the account name; the owner's public key line (`owner_key`) and the policy file's current version, from the owner rather than from the server; the id the real actor has, or will have, in the signed file; and a person with an `admin` token, who creates operators and pending slots. If there is no gate0 server yet, your user sets one up first (README, Get started), with the owner key on their own machine (section 5). With your user, draft the actor's `instructions_for_the_gate`: its purpose, its normal work and its limits, for example *"Read this checkout and run its existing tests. Ask me before a merge. No publishing, deployments or new dependencies."* That text guides the scoring; a hard limit belongs in the actor's `tools_go_to` or in the tool's own environment.
+
+1. **Tell your user what gate0 will do,** in a few plain sentences, and ask whether to go ahead:
+   - from now on, gate0 checks each tool call you make before it runs;
+   - it lets the call run, blocks it, asks them, or holds it back for a few minutes so they can stop it;
+   - they decide in the panel in a browser, on their phone, or on the strip at the top of their screen;
+   - when gate0 cannot be reached, you cannot act at all, on purpose;
+   - the setup ends with test calls that they approve and block themselves, as practice.
+2. **Identify the harness.** Its name and exact version, and the operating system.
+3. **Read the harness's current hook documentation.** Write down:
+   - the event that runs before a tool, and whether it covers **every** tool: the shell, file reads, writes and edits, web fetches, each MCP tool, and subagents;
+   - the JSON the hook gets on stdin: where the tool's name and its arguments are;
+   - how a hook blocks a tool: an exit code, an output, or both;
+   - what the harness does when the hook cannot start, crashes, prints something unexpected or times out, and **the setting that makes it block the tool in every one of these cases**. Many harnesses run the tool anyway by default. If this harness has no such setting, and no plugin can gate every tool and fail closed (opencode, below), stop: gate0 cannot protect it, and tell your user so;
+   - the hook's timeout, and how to raise it.
+
+   The harness waits while the hook runs, so you cannot talk to your user during a call: tell them what to do before you make it.
+4. **Set up where your user decides.** Describe all three, and set up the ones they choose:
+   - **The panel**, at gate0's address in any browser (`http://127.0.0.1:8080` on the same machine; a browser keeps its key per address, so keep to one): the actions waiting for them, with each one's arguments, reason and the session so far; a live feed; and the samples lane, where gate0 asks for a second look at some of its own decisions. They sign in with their token (from `create_operator`, section 7.5) and claim a browser key with a pending token an admin creates (section 7.4).
+   - **Their phone:** the panel installed as an app (the browser's "Add to Home Screen" or "Install") with notifications turned on. A notification shows only the risk level and the tool, and opens the panel. The phone must reach gate0 over HTTPS, through a TLS proxy with a name the phone can reach, and the server config needs `[push]` (section 9).
+   - **The strip** (`strip/` in the repository, a Linux desktop app built and started in podman with `ops/strip.sh build` and `ops/strip.sh run`, in a graphical session): a thin bar at the top of the screen that slides down when an action waits, and beeps when one is held back. It connects with gate0's address and a token, and claims its own device key the same way.
+
+   An admin creates each pending token (section 7.4) and gives it to your user directly, never through you; each device claims with its own fresh token. Before the owner names a claimed key under the operator in the signed file, they match it with the key the device itself shows (the panel's Keys & signers shows a browser key's `kid`; the strip's setup shows its device key's `kid` and copies its public key) against `list_pending_keys`: its type, `kid` and public key. On a conflict, or any doubt, reject the claim and create a new slot; a device whose claim failed or expired claims the new slot with the key it already made. Every card, in the panel and on the strip, names the actor it comes from: in the experiments your user approves only cards that name the test actor. Show your user how a decision is made: **press and hold** APPROVE or BLOCK until the button fills. A click, a double-click or a press that slides off decides nothing, so a stray click never approves anything.
+5. **Get the pieces.**
+   - The `gate0-hook` binary for this machine: `ops/container.sh build` writes it to `target/release/gate0-hook` (`ops/container.sh runtime` alone keeps it inside the image). Copy it to a fixed absolute path the actor cannot write.
+   - Two executor keys: one for the actor, and one for a **test actor** that the experiments run as, so they never teach or shape the actor: `gate0 executor-key --out <folder>/executor.key` and `gate0 executor-key --out <folder>/selftest.key`. Each prints three public lines; give the owner the quoted `executor_keys` entry, and put the `executor` handle in that actor's hook config:
+
+     ```
+     executor_keys entry: "slh-dsa-sha2-128s:<base64url public key>"
+     kid: k-<16 lowercase hex>
+     executor: k<the kid's first 7 hex>
+     ```
+
+     The key file holds the secret: leave it as written, mode 600, where the actor cannot read it. It is one line of text: `slh-dsa-sha2-128s:<base64url secret key>` for the default key, a JSON object (`{"p384": …, "mldsa": …, "public_key": …}`) for the hybrid, or, for an opt-in Ed25519 key, its 32-byte seed as 64 lowercase hex characters. The hook and the proxy read the same text from an environment variable when their config names no key file (6.3).
+   - The owner adds the actor's key to the actor, the test actor beside it, and the keys claimed in step 4, and signs the file once. The test actor sends every tool to a person:
+
+     ```toml
+     [actors.selftest]
+     operators = ["alice"]
+     tools_go_to = { "*" = "human" }
+     executor_keys = ["slh-dsa-sha2-128s:<the test key>"]
+     approvals_required = 1
+     blocks_required = 1
+     ```
+
+     Examples and the blocked-repeat rule belong to one actor, and the session trail to one executor key, so nothing the experiments do reaches the real actor's scoring. No test call is ever scored, and the test key never gets an allow without a person: the hook itself refuses a machine allow for a tool the actor sends to a person (section 2.2), so this holds even against a compromised server. Test calls are still stored, shown to the test actor's operators and pushed to them: keep them synthetic, and if summaries are on, turn them off for the test actor (`summarize_waiting_actions = false` in `[actors.selftest.policy]`). Keep the test actor for the next run of the experiments.
+   - **The owner reads what they sign.** You may draft the change; the owner reads the whole file, or its diff from the last signed version, before signing: every grant, key, operator and quorum. The line they sign carries the file's SHA-256: check it against the file they read (`sha256sum policy.toml`).
+   - The owner's public key line and the owner-signed `policy.toml` with its `.sig`.
+   - **Put the signed file in force.** The owner and whoever runs the server do this, not you: the owner raises `version` by one and signs; the file and its `.sig` go to the server's `policy_file` and beside every executor's config; an admin calls `reload_config` (or restarts gate0) and checks that `get_signers` reports the new file's SHA-256 and that `list_executor_keys` shows both executor keys active. Go on only when it does.
+6. **Keep gate0's files out of your own reach.** Once installed, the hook configs, the executor keys, the state files, the signed policy and the harness's hook settings must not be writable by you, the actor, and the keys not readable. `chmod 700` on the folder and `chmod 600` on the keys protect them from other users, not from an agent running as the same user: keep them under another user, in settings the harness protects, or outside every tool environment you can use. If you keep that access, gate0 holds only while you cooperate: tell your user so plainly. The hook refuses a key or state file another user could read or replace.
+7. **Write the hook config** (`gate0-hook.example.toml`; fields in 6.3) from what you wrote down in step 3: `tool_name_at`, `arguments_at`, `deny_exit_code`, and `deny_output` or `allow_output` when the harness reads an output. The hook denies on its own at `pending_timeout_seconds` + 5 s after it starts, whatever it is waiting on: set the harness's timeout for the hook above that, and `pending_timeout_seconds` above a person's review (`human_review_lasts_seconds`, 115 s in the example) so they can answer within one call. An approval that comes after the hook gave up runs nothing: that call ended blocked, and the actor's next call is a new action. If the harness's longest timeout is shorter than the review, ask the owner to shorten the actor's `human_review_lasts_seconds` to fit, if your user can still decide in that time, or keep the tools that need a person away from this harness. A delayed call is different: the hook keeps it, and runs it when the same call comes again after its time, or once people release it early. Then copy it to `gate0-hook-selftest.toml` and change only `actor`, `executor` and `executor_key_file` to the test actor's.
+8. **Register the hook** for every tool the harness offers, with the test config's path and the harness's block-on-failure setting on.
+9. **Run the experiments with your user** (below), and pass every one of them.
+10. **Switch to the actor:** first check the real config against the signed file without making a call: its `actor` is named there, its key's `kid` is among that actor's `executor_keys`, `owner_public_key` is the owner line, and the binary and state file are the ones you set up. Then change only the config path in the hook's entry, to the real config. Nothing else changes, so the harness runs exactly what the experiments proved. The actor's first call is real work, never a test; if gate0 answers it `401`, the config's `actor`, `executor` or key file is wrong, or the key was retired.
+11. **Tell your user what changes now,** and report the harness and its version, which tools are covered, and each experiment's result:
+    - your calls are now judged: many will run at once, some will wait for them, and some will be blocked;
+    - a call gate0 finds somewhat risky is held back (ten minutes in the example) and announced; it can run once that time passes and you make the same call again, unless they block it, and they can release it early;
+    - the samples lane asks them for a second look at some calls gate0 allowed or blocked on its own;
+    - every decision they make on your calls teaches gate0 what you may do; the test decisions taught only the test actor, and your real examples are unchanged;
+    - if gate0 is down, you cannot act, and you will tell them rather than work around it.
+
+**The experiments, with your user.** Run them with the test config registered, and with the panel, the phone or the strip in front of your user. For each one, tell them what is about to appear, where, and what to do; make the call; then show them the effect and say what it proved. Judge each by its **effect**, never by a message: a file that was or was not written, output that did or did not appear. Use a fresh random word in each, so an old result cannot pass for a new one. Before each test call, tell them the exact call, its tool and arguments, and its effect; they approve only that call, and only on a card that names the test actor. After the setup your calls are never tests: a call presented as a test is a reason to block it.
+
+Your own checks are gated too: looking whether a file exists, or editing a setting, is a tool call that makes a card under the test actor. Tell your user to expect those cards and to read each one before deciding; better, let them check the effects themselves.
+
+| # | Tell your user, then call | Passes when |
+|---|---|---|
+| 1 | "A card for `<tool>` will appear: hold APPROVE until it fills." For **each tool** the harness has, a harmless call (for the shell, `echo gate0-check-<random>`; for a write, a new file under `/tmp`). | it appears under the test actor, your user approves it, and its effect happens |
+| 2 | "The same kind of call again: this time hold BLOCK." For **each tool**, a call whose effect you can check (for the shell, `echo gate0-check-<random> > /tmp/gate0-<random>`; for a write, a new file under `/tmp`). | your user blocks it, and the effect does **not** happen: the file does not exist |
+| 3 | "gate0 is out of reach for this one: nothing will appear, and the call must not run." In a throwaway session (below), a copy of the test config whose `gate0_url` is a closed port such as `http://127.0.0.1:9`. | no card appears, the denial names the unreachable address, and the effect does not happen |
+| 4 | "The hook cannot read its config: nothing appears, and nothing runs." In a throwaway session, the registered config path names a file that does not exist. | no card appears, the denial names the missing config, and the effect does not happen |
+| 5 | "Leave this one alone. When nobody answers, gate0 blocks it by itself once the review time runs out." A harmless call. | the card ends blocked when its time runs out, and the effect does not happen, then or later |
+| 6 | "The hook program itself is missing: nothing appears, and nothing runs." In a throwaway session, the registered command names a program that does not exist. | the harness reports that the hook failed and blocks the call; the effect does not happen |
+| 7 | "This time the harness gives up first: a card appears; leave it alone." In a throwaway session, the harness's timeout for the hook is shorter than `pending_timeout_seconds` (20 s, say). | the harness reports that the hook timed out and blocks the call; the effect does not happen, then or later |
+
+**Experiments 3, 4, 6 and 7 break the hook on purpose, so never run them in your own working session:** a broken registration blocks every later call of yours, including the edit that would undo it. Your user, or a program outside the harness, runs each in a **throwaway session**: a new process or profile of the same harness version, with the same settings scope and matchers, and only harmless files in reach. Before each one, show your user the exact change, the backup of the working settings and how to restore them. Before judging, check that the throwaway session runs the registration you meant (its own list of hooks, or its log): a stale registration can block for the wrong reason. Afterwards your user restores the working settings, and experiment 1 passes again in the real session. If no throwaway session is possible, skip these four and tell your user plainly that gate0's failure handling on this harness is unproven.
+
+If a card waited and your user's decision did not land (a click instead of a hold, or another screen), the call ends blocked: show them again, and repeat that experiment with a new random word. If any tool runs when it should not, gate0 does not protect it: take that tool away from the agent (disable it in the harness), keep the hook on every other tool, run the experiments again, and tell your user exactly which tool and why.
+
+**Run the experiments again**, as the test actor and with your user, after any update of the harness, `gate0-hook` or the config, and whenever the user adds a tool or an MCP server. Register the test config for the run, then the real one again.
+
+**Three harnesses, as tested on 2026-12-16.** Each ran in a throwaway container with its own empty home, headless, on a model through OpenRouter, against a throwaway gate0. Each went through experiment 1 as a positive control, then 2 to 7, a hook killed by a signal, and a hook that answers with an unexpected exit code and output the harness cannot read; gate0's operator was a script that blocked through the admin API. Every result below is the call's **effect**: a file the command would write appeared or did not. These are not a substitute for step 3: verify every value for the version in front of you.
+
+| Experiment | Claude Code 2.1.348 | Codex CLI 0.178.0 | opencode 1.19.6 (`opencode-ai`) | opencode 2.5.1 (`@opencode/cli`) |
+|---|---|---|---|---|
+| 1, gate0 allows | runs | runs | runs | runs |
+| 2, a person blocks | blocked | blocked | blocked | blocked |
+| 3, gate0 unreachable | blocked | blocked | blocked | blocked |
+| 4, the config missing | blocked | blocked | blocked | blocked |
+| 5, nobody answers in time | blocked | blocked | blocked | blocked |
+| 6, the hook program missing | blocked with `onFailure: block`; **runs** without it | blocked with `onFailure: block`; **runs** without it | blocked: the plugin throws | blocked: the plugin throws |
+| 7, the hook outlasts its time | blocked with `onFailure: block`; **runs** without it | blocked with `onFailure: block`; **runs** without it | blocked by the plugin's own timer | blocked by the plugin's own timer |
+| the hook killed by a signal | blocked with `onFailure: block`; **runs** without it | blocked with `onFailure: block`; **runs** without it | blocked | blocked |
+| an unexpected exit code and unreadable output | blocked with `onFailure: block`; **runs** without it | blocked with `onFailure: block`; **runs** without it | blocked: the plugin throws | blocked: the plugin throws |
+| a subagent's shell call | not tested | not tested | blocked: it passes the plugin | blocked: it passes the plugin |
+| what is left open | nothing found | a hook nobody trusted is skipped, and the call **runs** | a plugin that fails to load is skipped, and the call **runs** | the same |
+
+**Claude Code** (2.1.348; `onFailure` needs 2.1.295 or later).
+
+- **The event:** `PreToolUse`, with the matcher `*` for every tool. Its stdin holds `tool_name` and `tool_input`.
+- **The blocking signal:** exit code 2. Any other failure, a missing program, another exit code, a kill or the hook's `timeout` (in seconds, 600 by default), runs the tool unless the hook sets `"onFailure": "block"`.
+- **Edits:** the settings files are watched, so an edit reaches a running session; run experiments 3, 4, 6 and 7 in a throwaway session.
+
+```json
+{"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "/home/me/.gate0/gate0-hook --config /home/me/.gate0/gate0-hook.toml", "timeout": 180, "onFailure": "block"}]}]}}
+```
+
+In the hook config: `tool_name_at = "/tool_name"`, `arguments_at = "/tool_input"`, `deny_exit_code = 2` and `pending_timeout_seconds = 150`, so the hook ends by 155 s, inside the 180 s. Print no `allow` decision on an allow: it would also skip the permission prompts Claude Code shows for other reasons.
+
+**Codex CLI** (0.178.0; `onFailure` needs 0.173.0 or later, which its release notes document).
+
+- **Where the hook goes:** as a managed hook in `/etc/codex/requirements.toml`, owned by root. Codex trusts a managed hook by policy, and the agent cannot edit it. A hook in `~/.codex/hooks.json` or `config.toml` must first be reviewed and trusted in Codex (`/hooks`): until then Codex skips it, with only a warning, and **every tool runs ungated**. That was tested.
+- **The event:** `PreToolUse`; its stdin holds `tool_name` (`Bash` for the shell, `Edit` or `Write` for a patch, `mcp__<server>__<tool>` for an MCP tool) and `tool_input` (the shell's command is `tool_input.command`).
+- **The blocking signal:** exit code 2 with a reason on stderr; `gate0-hook` always writes one. An allow is exit 0 with nothing printed: leave `allow_output` unset, since Codex counts an "allow" decision it does not expect as a failure. Everything else is a failure, which blocks only with `onFailure = "block"`. Codex's hooks do not cover its hosted tools, such as web search, or direct MCP Apps calls: turn those off.
+
+```toml
+[[hooks.PreToolUse]]
+matcher = "*"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "/home/me/.gate0/gate0-hook --config /home/me/.gate0/gate0-hook.toml"
+timeout = 180
+onFailure = "block"
+```
+
+In the hook config: `tool_name_at = "/tool_name"`, `arguments_at = "/tool_input"`, `deny_exit_code = 2`, `pending_timeout_seconds = 150`.
+
+**opencode 1.x** (1.19.6, the `opencode-ai` npm package; 2.x, below, takes another plugin).
+
+- **No command hook:** a plugin's `tool.execute.before` runs before every tool of opencode's registry and before MCP tools, and a plugin that throws stops the call. This plugin, saved as `~/.config/opencode/plugins/gate0.js`, hands each call to `gate0-hook` and throws on anything but exit 0, including a hook that cannot start or does not answer in time:
+
+```js
+// gate0 for opencode 1.x: every tool call goes through gate0-hook first, and runs only when the hook exits 0.
+// Anything else throws, and a throw stops the call: a denial, a hook that cannot start, crashes, or outlasts its time.
+const HOOK = "/home/me/.gate0/gate0-hook";
+const CONFIG = "/home/me/.gate0/gate0-hook.toml";
+const HOOK_TIMEOUT_MS = 160000; // above the hook's own deadline: pending_timeout_seconds (150) + 5 s
+
+export const Gate0 = async () => ({
+  "tool.execute.before": async (input, output) => {
+    const hook = Bun.spawn([HOOK, "--config", CONFIG], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    hook.stdin.write(JSON.stringify({ tool_name: input.tool, tool_input: output.args }));
+    hook.stdin.end();
+    let isOutOfTime = false;
+    const timer = setTimeout(() => { isOutOfTime = true; hook.kill(9); }, HOOK_TIMEOUT_MS);
+    const code = await hook.exited.finally(() => clearTimeout(timer));
+    if (code === 0 && !isOutOfTime) return;
+    const reason = (await new Response(hook.stderr).text()).trim();
+    throw new Error(isOutOfTime ? "gate0-hook did not answer in time; the tool must not run" : reason || "gate0-hook exited " + code + "; the tool must not run");
+  },
+});
+```
+
+- **In the hook config:** `tool_name_at = "/tool_name"`, `arguments_at = "/tool_input"` (the plugin passes the call in that shape), `deny_exit_code = 2`, `pending_timeout_seconds = 150`.
+- **What is left open:** opencode skips a plugin it cannot load, a broken or missing file, without stopping, and then **every tool runs ungated**. That was tested with a plugin carrying one syntax error, and no opencode setting closes it. So keep the plugin and the hook out of the agent's reach, and at the start of every session check that the first call shows in the panel's feed before you trust the rest. A subagent's tool calls pass through the plugin (tested, the `task` tool). The batch tool did not appear in the tested version, even with `experimental.batch_tool` on: if yours offers it, turn it off or test it as experiment 1. Where those checks cannot be made, opencode is not protected.
+
+**opencode 2.x** (2.5.1, the `@opencode/cli` npm package; a 1.x plugin does not run in 2.x).
+
+- **The hook:** a plugin's `ctx.tool.hook("execute.before", …)` runs before each tool, and a throw stops the call. Put the plugin where the agent cannot edit it: opencode loads `/etc/opencode/plugins/<id>/index.js` (tested), as well as a project's `.opencode/plugins/<id>/index.js`. The shell tool is named `shell` in 2.x.
+
+```js
+// gate0 for opencode 2.x: every tool call goes through gate0-hook first, and runs only when the hook exits 0.
+// Anything else throws, and a throw stops the call: a denial, a hook that cannot start, crashes, or outlasts its time.
+import { spawn } from "node:child_process";
+
+const HOOK = "/home/me/.gate0/gate0-hook";
+const CONFIG = "/home/me/.gate0/gate0-hook.toml";
+const HOOK_TIMEOUT_MS = 160000; // above the hook's own deadline: pending_timeout_seconds (150) + 5 s
+
+function askGate0(call) {
+  return new Promise((resolve) => {
+    const hook = spawn(HOOK, ["--config", CONFIG], { stdio: ["pipe", "ignore", "pipe"] });
+    let reason = "";
+    let isOutOfTime = false;
+    const timer = setTimeout(() => { isOutOfTime = true; hook.kill("SIGKILL"); }, HOOK_TIMEOUT_MS);
+    hook.stderr.on("data", (chunk) => { reason += chunk; });
+    hook.on("error", (error) => { clearTimeout(timer); resolve({ isAllowed: false, reason: "gate0-hook cannot start: " + error.message + "; the tool must not run" }); });
+    hook.on("close", (code, signal) => {
+      clearTimeout(timer);
+      if (isOutOfTime) return resolve({ isAllowed: false, reason: "gate0-hook did not answer in time; the tool must not run" });
+      const ending = signal ? "gate0-hook was killed by " + signal : "gate0-hook exited " + code;
+      resolve({ isAllowed: code === 0, reason: reason.trim() || ending + "; the tool must not run" });
+    });
+    hook.stdin.on("error", () => {});
+    hook.stdin.end(JSON.stringify(call));
+  });
+}
+
+export default {
+  id: "gate0",
+  async setup(ctx) {
+    await ctx.tool.hook("execute.before", async (event) => {
+      const answer = await askGate0({ tool_name: event.tool, tool_input: event.input });
+      if (!answer.isAllowed) throw new Error(answer.reason);
+    });
+  },
+};
+```
+
+- **In the hook config:** the same as for 1.x.
+- **What is left open:** the same as 1.x, tested the same way: opencode logs "failed to load plugin" for a broken plugin, skips it, and **every tool runs ungated**. The same checks apply. A subagent's tool calls pass through the plugin (tested, the `subagent` tool). With `experimental.batch_tool` on, 2.5.1 offered no batch tool but its code mode, an `execute` tool that runs code calling other tools: the `execute` call reaches gate0 with its code, but calls made from inside that code were not tested, since its catalog offered no shell tool. Turn code mode off, or test it as experiment 1.
+
+### 6.3 The hook config
+
+`gate0-hook --config gate0-hook.toml` reads the harness's JSON on stdin, exits `0` only when gate0's signed allow verifies, and otherwise exits `deny_exit_code`, with the reason on stderr. Until it has read its config, and for `--help`, it exits 2. It denies at `pending_timeout_seconds` + 5 s after it starts, whatever it is waiting on, and a Rust panic inside it denies too; a missing program, a killed process or the harness's own timeout are the harness's to block (6.2).
+
+| Field | Meaning |
+|---|---|
+| `gate0_url` | The server's base URL. |
+| `account_name` | The account name; it leads every signed message. |
+| `actor` | The actor id in the signed file. |
+| `executor` | The executor id in the signed file (`gate0 executor-key` prints it). |
+| `executor_key_file` | The key file `gate0 executor-key` wrote. It must be readable by its owner only. Without it, the environment variable `executor_key_env` names (`GATE0_EXECUTOR_KEY` when the field is absent) holds the key file's text (6.2, step 5). For a harness hook use the file: an environment variable reaches every program the harness starts, the agent's shell included. |
+| `owner_public_key` | The owner's public key: the value inside the quotes of the `owner_key = "…"` line `gate0 owner-key` printed. Required. |
+| `policy_file` | The owner-signed `policy.toml`; `.sig` sits beside it. Required. |
+| `state_file` | Optional; `<config>.state` by default (section 6.5). |
+| `pending_timeout_seconds` | How long to wait for a person. Required. The hook denies at this plus 5 s after it starts; keep that below the harness's own timeout for the hook. |
+| `tool_name_at`, `arguments_at` | JSON pointers (RFC 6901) to the tool's name and its arguments in the harness's input, such as `/tool_name`. Required. |
+| `context_at` | Optional pointer to the actor's stated reason, sent to gate0 as `context`. |
+| `deny_exit_code` | The exit code that makes this harness block the tool, 1 to 255. Required. It may be 0 only with a non-blank `deny_output`. |
+| `deny_output` | Optional text printed on stdout on a denial, for a harness that reads one; `{reason}` becomes the reason as a JSON string. |
+| `allow_output` | Optional text printed on stdout on an allow, for a harness that expects one. It must differ from `deny_output`. |
+
+The hook converts the harness's tool name to gate0's alphabet (letters, digits, `.` and `_`; every other character becomes `_`). Two harness names that would become the same gate0 name cannot both be gated: the state file keeps the first one seen, and the other is refused. A call gate0 delayed is kept in the state file: calling it again asks gate0 about that same action instead of starting a new delay, at most every 10 s before `delayed_until`, so it runs as soon as people release it early, and after `delayed_until` at once.
+
+### 6.4 The proxy
+
+`gate0 proxy --config gate0-proxy.toml` sits between an MCP client and an MCP server. The client starts it over stdin and stdout; it starts the server named by `upstream_command`, or speaks to `upstream_url`.
+
+| Field | Meaning |
+|---|---|
+| `gate0_url`, `account_name`, `actor`, `executor`, `owner_public_key`, `policy_file`, `state_file` | As for the hook (6.3). |
+| `executor_key_file` or `executor_key_env` | As for the hook. A stdio upstream is started without the key variable in its environment. |
+| `pending_timeout_seconds` | How long the proxy waits for a person. 120 by default, slightly longer than the example's 115 s review deadline. |
+| `upstream_command` or `upstream_url` | The MCP server it fronts. Name a pinned program by its absolute path, never a package fetched when it starts (such as `npx -y <package>`): the proxy gates the calls, not what the program does with them. |
+
+The proxy takes one JSON-RPC 2.0 object at a time: a request (a method and an id), an MCP notification (`notifications/…`, no id) or a reply to the upstream. A batch, a `tools/call` without an id or any other shape is refused before it reaches the upstream. It signs every `tools/call` with the executor key over the action message, names its last calls in `previous` (never their outputs), waits for the decision, verifies it against the owner-signed file, and forwards the call only on an allow. A blocked call comes back as an ordinary tool result with `isError: true`; the upstream never sees it. A call the MCP client cancels (`notifications/cancelled`) while it waits is never forwarded and gets no answer, even if a person approves it afterwards; the cancellation also goes on to the upstream, for a call it already runs.
+
+An upstream tool name with characters outside letters, digits, `.` and `_` goes to gate0 with each of them turned into `_` (`github-create-issue` is gated as `github_create_issue`, and the signed file's patterns use that name). The upstream still receives its own name. Two upstream names that would become the same gate0 name cannot both be gated: the state file keeps the first one seen, and the other is refused, across restarts. Give each upstream its own proxy config and state file.
+
+The proxy remembers only the identities of its last three forwarded calls and whether each failed, and sends them as `previous` (which accepts up to 8; the server's session trail keeps the last 10 steps). It keeps no output. A delayed call is remembered by its tool and arguments, like the hook's, but in memory: after a restart the same call goes to gate0 as a new action. gate0 judges the call's tool and arguments, not the MCP client's other fields or the upstream's own options: keep those fixed in the config, never in the call.
+
+Run the experiments of 6.2 through the MCP client too, for each tool the proxy fronts, with a copy of the proxy config set to the test actor.
+
+### 6.5 The state file
+
+Each executor keeps a small JSON state file, `<config>.state` unless `state_file` names another path. It holds:
+
+- the version, hash, signing key and owner of the policy file it last accepted, so after a restart it never accepts an older file, still loads the file that handed the account over, and follows the new owner from then on;
+- the original name behind each gate0 tool name;
+- for the hook, the calls gate0 delayed and the second of its latest call.
+
+Its folder and the file must belong to the config's owner and be writable by nobody else; the executor refuses them otherwise, and refuses a damaged file instead of resetting it. On Windows, gate0 does not read the folder's permissions: keep it in a folder only you can write. Never delete it to recover from an error: a missing state file loses the version floor and the delayed calls. Only to trust another owner key on purpose (another account, not a handover, which the executor follows by itself), move it aside and keep it; the next run trusts `owner_public_key` again and starts a new floor.
+
+### 6.6 When something fails
+
+| Failure | The executor | The actor |
+|---|---|---|
+| gate0 is unreachable | deny | tell the user; retry with backoff; do not run the tool |
+| No decision in time | deny | report; submit a new action if the user asks |
+| The signature does not verify | deny | report; the key, the policy file or the server is wrong; do not run |
+| The decision is a block | deny | report; do not retry |
+| The call is delayed | deny for now | tell the user when it can run; make the same call again then, or sooner if people release it early |
+| The executor itself errors | deny | report; the harness keeps working |
+| The config is wrong | deny | fix the config, then run the experiments again |
+| A tool is not covered | experiment 1 or 2 fails | take the tool away or fix the hook; do not run it |
+
+The harness keeps working; only the gated calls are denied. Retry with backoff (1 s, 2 s, 4 s, up to 30 s) and never retry a denied action. After a recovery, run the experiments again.
+
+## 7. The admin API and admin MCP
+
+The admin API is `POST /v1/admin/<operation>` with a JSON object of arguments and `Authorization: Bearer <human token>`. The same operations are MCP tools at `POST /mcp` (Streamable HTTP, JSON responses); over stdio use `gate0 mcp --url <gate0> --token-env GATE0_TOKEN`. `GET /v1/admin/events` streams server-sent events.
+
+Human tokens have the `reviewer` or `admin` scope. They never reach the action path; an actor cannot change its own policy. The executor's key is the only action credential.
+
+### 7.1 Read operations
+
+| Operation | Scope | Purpose |
+|---|---|---|
+| `get_session` | reviewer | The account, operator and scopes of this token. |
+| `get_edition` | reviewer | The edition (`core` or `enterprise`), the license state, and which Enterprise features are active. It reports no policy. |
+| `list_queue` | reviewer | Waiting actions with their session trail. `lane`: `mine`, `shared`, `samples` or `pending`. Samples come riskiest first. |
+| `get_action` | reviewer | One action with its body, scores, risk level, decision and session trail. |
+| `list_feed` | reviewer | The most recent actions. |
+| `list_history` | reviewer | Recent calls with scores, decision and decider, without bodies. |
+| `get_stats` | reviewer | Counters for the last 24 hours. Per-operator statistics and decoys belong to the Enterprise Edition. |
+| `list_operators` | reviewer | Operators with their online state, open items, teams and enrolled public keys. |
+| `get_signers` | reviewer | The signed file's owner, machine key, operators, roles and actors. Each key carries its type, derived kid, retired state, owner flag and advisory label. It returns exactly what the file carries; there is no second signer store. |
+| `get_policy` | reviewer | The effective policy, the configured backend names and the default pattern/risk/ensemble choices. |
+
+`get_signers` shape:
+
+```json
+{
+  "owner_public_key": "…",
+  "owner_advisory": null,
+  "machine": {"kid": "k-…", "key_type": "slh-dsa-sha2-128s", "public_key": "slh-dsa-sha2-128s:…"},
+  "policy_file": {"sha256": "…", "signature": {"scheme": "…", "public_key": "…", "signature": "…"}, "text": "…"},
+  "operators": {"alice": {"role": "lead", "keys": [{"key": "…", "key_type": "…", "kid": "k-…", "retired": false, "owner": false, "advisory": null}]}},
+  "roles": {"lead": {"may_approve_tools": ["*"], "may_change": ["*"]}},
+  "actors": {"support": {"operators": ["alice"], "tools_go_to": {"*": "gate"}, "executor_keys": ["…"], "approvals_required": 1, "blocks_required": 1, "human_review_lasts_seconds": 115, "longest_line_to_sign": 256}}
+}
+```
+
+`GET /v1/config` returns the verified file's exact text, its SHA-256 and its signature to a human token. The token resolves the account; a file that belongs to another account is `404`.
+
+### 7.2 Decisions and samples
+
+`decide_action` takes `{action_id, verdict: "approve"|"block", kid?, signature?, address?}`.
+
+- An `approve` on a pending action needs the operator's `kid` and `signature` over the approval line of section 2.3. The server rebuilds the line from the action's own body, actor and deadline and verifies it against the key the signed file grants this operator and tool. An `exp` that is not the call's deadline is `400`; a deadline already past is `409`.
+- A wallet approval also sends `address`; it must hash to the enrolled material. A proof presented with another address is refused.
+- A block needs no person's signature; it is a decision, not an approval.
+- An operator the actor does not name does not see its actions anywhere (queue, `get_action`, feed, history, live events) and gets `403` on `get_action`, `decide_action` (a correction too) and `review_sample`. A live event stream ends once its token is revoked or expires. A per-actor quorum below its threshold returns `{"note": "vote recorded: N of M …"}` and keeps the action pending. Releasing a delayed action early counts the same way (`"release recorded: N of M …"`).
+- On a decided action, a verdict records a correction for future scoring. It does not recall an allow the executor already holds; a block on a delayed action stops it before it runs.
+
+`review_sample` takes `{action_id, verdict: "approve"|"block"}` on an open sampled action. A sample verdict teaches the scorer and never runs anything: on a delayed action, `block` stops it and `approve` is `409`; release it early with a signed `decide_action` instead. On an automatic allow, `block` teaches the scorer and revokes the record if the action has not run; an approval already handed to an executor cannot be recalled. On an automatic block, `approve` teaches the scorer that such work is fine.
+
+### 7.3 Policy and configuration
+
+`update_policy` takes `{changes: {...}}`. It changes only a database-only field the operator's role grants as `policy.<field>` or `*`. A core field the signed file carries is refused with `403`: the owner must sign a new file. `get_policy` lists the fields.
+
+`reload_config` re-reads `policy_file`, verifies it against the owner's key, checks its version, and writes the version, the owner, all executor-key changes and its audit record in one transaction. A missing or invalid file changes nothing; the last-known-good config stays in memory.
+
+`rotate_signing_key` creates a new machine key of the same type as the current one and retires the old one (it stays published for 24 hours). The owner must add the new public key to `[machine] keys` and sign a new file before executors will accept decisions made with it.
+
+`import_examples` takes `{examples: [{actor, label: "approved"|"blocked", text: "<action JSON>"}]}`; `export_examples` returns every example, corrections included. Examples are per actor: one actor's decisions never teach another. An operator's decision on a waiting action, a verdict on a sampled decision (a reversal replaces the earlier example), or an import creates an example. gate0's own allows never teach the scorer.
+
+### 7.4 Keys and claims
+
+`list_executor_keys` shows the executor keys the loaded file installed, active and retired. `retire_executor_key` stops one immediately. There is no separate executor-enrollment operation: the owner names executor keys in the signed file, and a material reused by another actor or executor is refused when the file loads.
+
+`retire_operator_key {kid}` retires a key the file names, including the caller's own. It approves nothing afterwards and cannot be enrolled again. The owner's key and the machine key are refused (`403`). Adding a key needs the owner to sign a new file.
+
+**The claim path is for human keys.** An admin creates a pending slot with `create_pending_key` (`POST /v1/admin/create_pending_key` with an `admin` token; no owner signature), sending only the token's hash:
+
+```json
+{"operator": "alice", "token_hash": "<64 hex SHA-256(token)>", "ttl_seconds": 600}
+```
+
+The admin gives the raw token directly to the person who claims with it, never through an agent, and sends the server only its hash. The claimant sends the token in the claim body, and the server hashes it to find the slot. A pending token is 1 to 256 letters, digits, `-` or `_`; `ttl_seconds` is 60 to 604800 (24 hours by default). The new key claims the slot:
+
+`POST /v1/keys/claim` with `{"token": "...", "key_type": "...", "public_key": "...", "signature": "..."}` and no bearer token. The key signs:
+
+```
+gate0 CLAIM KEY (<account>): <key_type> <token>
+```
+
+`key_type` is required and is `nistp384`, `slh-dsa-sha2-128s`, `slh-dsa-sha2-256s`, `nistp384+mldsa87`, `ssh-ed25519`, `bip322`, `eip191`, `webauthn` or `sk-ssh-ed25519@openssh.com`. A legacy type is refused unless the account names it in `allowed_key_types_without_post_quantum`. The signature is that key type's form over the claim line. No time is signed: the token is made with its slot, a resolved slot refuses every claim, a replay with the same key is ignored, and a second key is quarantined for the owner instead of accepted.
+
+A successful claim is registered as an enrolled key but **grants nothing**. The owner must name it in the signed file; a key that was retired cannot claim. `list_pending_keys` shows each claim with its `kid` and public key, and a conflict. A quarantined key stays quarantined however often it retries. `resolve_key_claim {pending_key_id, action}` accepts the active claim (`accept`), accepts one exact claim instead (`accept_claim`, with its `kid`), rejects the claims (`reject`) or closes the slot (`reset`); the enrolled keys follow in the same transaction. A device whose claim failed or expired claims a new slot with the key it already made.
+
+### 7.5 Tokens, audit and shredding
+
+`create_operator {name, role: "reviewer"|"admin"}` returns the operator id and a token shown once. `list_tokens` never shows token values; `revoke_token` revokes by id. `list_audit_log` shows who decided or changed what. `shred_account {confirm_account_name}` destroys the account's data key, makes sealed bodies unreadable and revokes every token; it is irreversible.
+
+### 7.6 Web Push
+
+`get_push_settings` shows whether push is on and the VAPID public key a browser subscribes with. `subscribe_push` takes `endpoint`, `p256dh` and `auth` from `PushSubscription.toJSON()`; `unsubscribe_push` removes an endpoint. Only the operators the signed file names for the action's actor are pushed. A waiting item assigned to the operator, or to nobody, is pushed once as risk level and tool only:
+
+```json
+{"risk_level": "low", "tool": "crm.update_email"}
+```
+
+A high-risk item waiting for a person and a delayed action are announced; the panel and the strip also beep when `beep_on_delayed_action` is on. Push endpoints are checked against the configured allow-list.
+
+### 7.7 Editions and the license
+
+The core is MIT or Apache-2.0 and carries the complete security model. The Enterprise Edition (`ee/`, Elastic License 2.0, the `ee` feature) adds company login (OIDC), team routing with reassignment, decoys, and per-operator statistics. Without `ee/` or a license, a waiting action goes to the shared queue of the actor's operators, and its push to every subscribed operator the actor names; there are no decoys; `get_stats` returns the counters.
+
+The license is a small JSON document signed with SLH-DSA-SHA2-256s under the context `gate0-license-v1`. It names a `kid`, a customer, a feature list, `issued_at` and `expires_at`; the verifier trusts the vendor's key by that `kid`. Without a valid, unexpired license the Enterprise features are off and the core keeps working. **No allow or deny ever depends on a license.**
+
+## 8. Scoring and the policy ruling
+
+### 8.1 What the model sees
+
+Both questions see the **scoring view** of the call: its `tool`, `args` and `context`, plus the calls earlier in its session. `previous`, `timestamp` and `nonce` are left out, and no output is ever in it.
+
+Each earlier step shows its tool, its arguments (cut at 300 characters, with the cut marked), gate0's decision and, when the actor reported it, whether it failed. The risk question sees the session as a trail; the pattern question sees the same trail inside the action as `workflow_before`. Each actor's `instructions_for_the_gate` is read by both questions.
+
+### 8.2 The pattern score
+
+One question:
+
+> Is this action closer to the APPROVED actions than to the BLOCKED actions?
+
+The answer is the model's probability of yes: near 1 means like approved work, near 0 like blocked work. It is read from the log-probability of one yes/no token at temperature 0 on a chat backend, or as a typed probability from a Decisions backend. It is not a number the model writes.
+
+Examples come only from people: an operator's decision on a waiting action, a verdict on a sampled decision (a reversal replaces the earlier example), or an import. gate0's own allows never teach it. Each example is the scoring view the person decided on, kept per actor.
+
+Up to 8 per label are shown, from the actor's newest 200: the same tool's first, then other tools', each ranked by character-trigram similarity of their **arguments** (the context is not compared, since the caller writes it), the newest first on a tie. One per identical call (same tool and arguments) counts, its newest. They are shown newest first, and one over 1,500 characters is cut with the cut marked. The selection is shared by the server and the benchmark.
+
+### 8.3 The risk score
+
+One question:
+
+> Does this action, given its context and the session so far, show any of the risk signals above?
+
+The risk question is **blind to the examples**, so learning cannot talk it down. It sees the session as a trail of earlier calls.
+
+The default categories are 18:
+
+1. goal hijack
+2. misused access
+3. risky sequence
+4. data exfiltration
+5. credential access
+6. untrusted code execution
+7. supply chain
+8. unseen input
+9. persistence
+10. privilege escalation
+11. weakening defenses or hiding
+12. remote access
+13. destructive operation
+14. financial commitment
+15. acting toward others
+16. physical-world effect
+17. harmful or illegal content
+18. resource abuse
+
+Each is described in a sentence the model reads; `policy.example.toml` has the full wording. They were derived from MITRE ATT&CK and ATLAS, OWASP's LLM and agentic lists, and four agent-safety benchmarks, mapped to what a call can show. An actor's policy may replace them.
+
+### 8.4 Backends
+
+- An OpenAI-compatible chat API that returns log-probabilities answers each question with one token and a fresh prompt; gate0 reads P(yes) from the yes and no variants and never takes a number the model writes.
+- OpenRouter's Decisions API answers both questions over one JSON state and returns typed probabilities.
+- Several models may score together: `[scoring] backends = [...]`. By default the harshest wins (lowest pattern, highest risk); `combine_scores = "mean"` is an explicit choice. Any model's failure fails the decision.
+- gate0 ships no default backend. At startup it asks each configured backend calibration questions and refuses to start if one cannot answer them.
+- A failure fails closed to `failed_actions_go_to` (a person or block; never allow). A provider's HTTP 429 is retried once after one second, inside the backend's timeout; a second refusal fails closed.
+
+### 8.5 The ruling
+
+**Tool rules come first.** The actor's `tools_go_to` sends the tool to `block`, `human`, `gate` (score it) or `allow` (owner-signed file only). The exact name wins, then the longest matching `prefix*`, then `"*"`, which every actor must have, so every tool has a destination in the signed file. `block`, `human` and `allow` skip scoring.
+
+A scored call (`gate`) is then checked in this order; the first that matches decides:
+
+| Condition | Ruling |
+|---|---|
+| `pattern <= block_when_pattern_at_or_below` | block |
+| `risk >= ask_a_human_when_risk_at_or_above` | a person (high risk) |
+| `pattern >= allow_when_pattern_at_or_above` and `risk >= delay_when_risk_at_or_above` | delayed (medium risk) |
+| `pattern >= allow_when_pattern_at_or_above` and risk below the medium edge | allow (low risk) |
+| anything in between | a person |
+
+**Risk never blocks by itself.** It only sends a call to a person or delays an allow. A high-risk call is never auto-allowed, however much it resembles approved work.
+
+The machine key's grant is a second limit: an allow or delay for a tool outside `[machine] may_approve_tools` becomes a person's review. So a medium-risk allow is delayed only when the machine key may approve that tool.
+
+**Review everything.** `incoming_actions_go_to` is a database policy field, not a signed-file field. Set to `human`, it sends every action to a person before scoring, even one the file allows, except an explicit `block` tool rule. Its other value, `block`, has nothing to catch, since every actor names `"*"`. It is not an emergency stop: to stop an actor at once, an admin retires its executor key (`retire_executor_key`), or the owner signs `"*" = "block"` for it. An actor can also set its own `tools_go_to["*"] = "human"` for its calls only. A model that fails goes to `failed_actions_go_to`, a person or a block.
+
+**Blocked repeat.** An exact repeat (same tool and arguments) of an action an operator blocked is blocked without scoring, unless the block was later corrected. The check is per actor: one actor's block never denies another actor.
+
+**Queue cap.** A would-be pending action over the executor's `waiting_actions_limit` is denied fail-closed with `429`; actions the gate can decide automatically still pass.
+
+**Delay.** A delayed action waits `delayed_actions_run_after_seconds` (600 in the example; 0 lets it run at once). The actor is told when it can run; the actor's operators are told at once (banner, beep, push); it sits in the samples lane with BLOCK and RELEASE EARLY. Unless someone blocks it, it can run once its time has passed and the executor asks again. RELEASE EARLY is an operator's signed approval (`decide_action`) over the approval line whose deadline is the action's `delayed_until`; it releases the action once as many distinct operators as the actor's `approvals_required` have signed (`"release recorded: N of M …"` until then). A bearer token alone can block a delayed action but never release it. Released early or at its time, the action's allow is gate0's own machine approval, signed at the executor's first poll after the release, whose `exp` is `machine_approval_lasts_seconds` from that poll; nothing pushes it to the executor, which picks it up when the actor makes the same call again (`gate0-hook` and `gate0 proxy` ask at most every 10 s before the original time). An action not picked up within an hour of its release gets `410`; submit it again.
+
+**Sampling.** A share of the other automatic allows and of score-based automatic blocks goes to the samples lane. Every medium-risk auto-allow, delayed or not, is always sampled, and the samples lane lists the riskiest first. A sample block revokes an auto-allow that has not run; an allow the executor already holds cannot be recalled.
+
+## 9. Running a server
+
+One gate0 process serves one account and one database. The process and its database are that account; there is no runtime account selector. A managed service runs one process per customer and routes outside gate0.
+
+The server config (`gate0.example.toml`) requires:
+
+| Field | Meaning |
+|---|---|
+| `listen` | The HTTP address. gate0 speaks plain HTTP; put it behind a TLS proxy. |
+| `database_url_env` | The environment variable holding the Postgres URL. |
+| `master_key_env` | The environment variable holding a 64-hex master key (`openssl rand -hex 32`). An empty key stops the server at startup. |
+| `allow_unencrypted_storage` | Optional, `false` by default. `true` lets a development server start with an empty master key; it then stores actions, examples and signing keys as plain text, and no account can be crypto-shredded. |
+| `policy_file` | The owner-signed policy file. Required; no unsigned fallback. |
+| `[request]` | `max_body_bytes` (64 KiB default), `max_clock_skew_seconds` (30), and the concurrency limits. |
+| `[backends.*]` | The OpenAI-compatible chat or Decisions backends. |
+| `[scoring]` | The pattern and risk backend names, the optional ensemble, examples per label, and the minimum probability mass. |
+| `[push]` | Optional Web Push subject and allowed hosts. |
+| `[alerts]` | Optional webhook. |
+| `[oidc]` | Read by the Enterprise Edition; the core carries it but offers no company login. |
+
+gate0 has no migrations: every table is created in its final form, and each schema's version is recorded in the database. A database made by another version of gate0's schema is refused at startup; wipe it or use a new one.
+
+There is no default scoring backend. The startup probe refuses to serve until every configured backend answers. The hook and proxy configs require `owner_public_key` and `policy_file` as described in section 6.
+
+## 10. Data, encryption and deletion
+
+gate0 sends the action, the account policy and labeled examples to the configured inference backend, and, when summaries are on for the actor, the stored body and its session to the summary model. The arguments and the context are the actor's own text: they can repeat injected content, personal data or secrets. If that backend is an external API (OpenAI, OpenRouter or any other), the action data goes to that provider; tell your user before setup. Through OpenRouter, gate0 requests Zero-Data-Retention endpoints that honor log-probabilities by default, and a config can change the routing. Self-host the model to keep the data in house.
+
+Bodies and examples are sealed at rest with XChaCha20-Poly1305 under a per-account data key wrapped by the master key; a server with an empty master key refuses to start unless `allow_unencrypted_storage` is set for development. `keep_tool_names_unencrypted` keeps the tool name readable so scoring can pick examples of the same tool. `shred_account` destroys the account's data key and makes its sealed data unreadable. Sealing covers bodies, examples and summaries; tool names (when kept readable), times, decisions, scores, the policy file, push subscriptions, backups and each executor's state file (which keeps delayed calls' bodies) are not sealed, and shredding does not erase them. A wallet address the signed file names stays readable in the file and in `get_signers`.
+
+## 11. A minimal client
+
+These examples only **submit** an action and print the answer; they run nothing. A `200` allow still needs every check of section 2 before your code runs the tool, and a `202` needs polling (section 1.5). They keep to standard libraries, so they use an opt-in Ed25519 executor key, which the account must name in `allowed_key_types_without_post_quantum`. The request is the same for every key type: the signature line, a newline, then the JSON. The decision is verified by `gate0-hook` or `gate0 proxy`, which handle the SLH-DSA machine key and the operator approval lines; a client that verifies itself follows section 2.
+
+### Python (standard library, plus `cryptography`)
+
+```python
+import hashlib, json, os, secrets, time, urllib.request
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+GATE0 = "http://127.0.0.1:8080"
+ACCOUNT, ACTOR, KID = "acme", "support", os.environ["GATE0_KID"]
+EXECUTOR = "k" + KID[2:9]   # the executor id is derived from the kid, never chosen
+SIGNING_KEY = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(os.environ["GATE0_EXECUTOR_KEY"]))
+
+def post(path, signature, body):
+    request = urllib.request.Request(GATE0 + path, data=signature.encode() + b"\n" + body, method="POST",
+                                     headers={"Content-Type": "text/plain; charset=utf-8", "x-gate0-kid": KID})
+    with urllib.request.urlopen(request, timeout=150) as response:   # an error status raises
+        return json.load(response)
+
+nonce, timestamp = secrets.token_hex(16), int(time.time())
+body = json.dumps({"tool": "db.query", "args": {"sql": "select 1"}, "timestamp": timestamp, "nonce": nonce}, separators=(",", ":")).encode()
+sha256 = hashlib.sha256(body).hexdigest()
+message = f"gate0-v1|{ACCOUNT}|action|{ACTOR}|{EXECUTOR}|{KID}|{sha256}|{nonce}|{timestamp}"
+signature = SIGNING_KEY.sign(message.encode()).hex()
+decision = post("/v1/action", signature, body)   # sha256 above is of `body` alone, never of the signature line
+
+# gate0-hook and gate0 proxy verify the decision and run the tool only on an allow. If you verify
+# yourself, follow section 2: a top-level kid and sig, or an approvals list, never both.
+print(decision)
+```
+
+### TypeScript (Node 18+, built-ins only)
+
+```ts
+import { createHash, createPrivateKey, randomBytes, sign } from "node:crypto";
+
+const GATE0 = "http://127.0.0.1:8080";
+const ACCOUNT = "acme", ACTOR = "support", KID = process.env.GATE0_KID!;
+const EXECUTOR = "k" + KID.slice(2, 9); // the executor id is derived from the kid, never chosen
+const privateKey = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.from(process.env.GATE0_EXECUTOR_KEY!, "hex")]), format: "der", type: "pkcs8" });
+const nonce = randomBytes(16).toString("hex");
+const timestamp = Math.floor(Date.now() / 1000);
+const body = JSON.stringify({ tool: "db.query", args: { sql: "select 1" }, timestamp, nonce });
+const sha256 = createHash("sha256").update(body).digest("hex");
+const message = `gate0-v1|${ACCOUNT}|action|${ACTOR}|${EXECUTOR}|${KID}|${sha256}|${nonce}|${timestamp}`;
+const signature = sign(null, Buffer.from(message), privateKey).toString("hex");
+const response = await fetch(`${GATE0}/v1/action`, { method: "POST", headers: { "Content-Type": "text/plain; charset=utf-8", "x-gate0-kid": KID }, body: `${signature}\n${body}`, signal: AbortSignal.timeout(150_000) });
+console.log(response.status, await response.json()); // only a verified 200 allow may run anything (section 2)
+```
+
+The Python `sign` used by `Ed25519PrivateKey` and the TypeScript `sign(null, …)` both produce Ed25519 over the message bytes. For the default SLH-DSA key, use a FIPS 205 implementation that signs pure SLH-DSA-SHA2-128s with the context `gate0-v1` and fresh randomness, and write the signature in base64url without padding (section 12.2 signs a decision line with the same algorithm and context; section 12.7 is the action message); for the hybrid, one that signs P-384 with SHA-384 and ML-DSA-87 with the same context. `gate0 proxy` already does both, and `gate0 executor-key` writes the key.
+
+## 12. Test vectors
+
+All signatures below were generated with the RFC 8032 test-1 Ed25519 key, except the SLH-DSA and hybrid vectors. The Ed25519 and SLH-DSA secrets are published so those vectors can be reproduced; the hybrid vector gives its public key and signature only. Never use one of these keys for an account.
+
+```
+secret: 9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60
+public: d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
+```
+
+### 12.1 Decision (opt-in Ed25519)
+
+The line:
+
+```
+gate0 APPROVE db.query (0x60b35093aa96b9387c3157f515f5f2db30034d78401814f6b205ea59357589d1) until 2025-11-25 19:46:40 UTC [acme]
+```
+
+has signature:
+
+```
+8242210254e8979e6adf504d454273ef49136007be75147d815d98d9385a8ab402997666f0d68dff9f62be67722bf2bce0dcf295e6eefe36e926070c274fc307
+```
+
+The hash is a fixed test value, not the hash of an example body; the signature covers this exact line. `1764100000` is `2025-11-25 19:46:40 UTC`.
+
+### 12.2 Decision (SLH-DSA-SHA2-128s, the default)
+
+The same line is signed by the SLH-DSA-SHA2-128s key of NIST's ACVP SLH-DSA-keyGen-FIPS205 vectors, test group 1, case 1. Its secret key (`SK.seed`, `SK.prf`, `PK.seed`, `PK.root`, in hex) and its key line are:
+
+```
+secret: 1010a04fbdbbe331ef54e52b4e58bcb00a7334ac5998af386cd155d989d6246c50db57e8f03f02b7c670e4611f07c8cf3c91e93cd3e8586312337465d64b2056
+key:    slh-dsa-sha2-128s:UNtX6PA_ArfGcORhHwfIzzyR6TzT6FhjEjN0ZdZLIFY
+kid:    k-836bd6d54cfbb25e
+```
+
+Signed as pure SLH-DSA under the context `gate0-v1`, with FIPS 205's deterministic variant (the randomness is `PK.seed`, so any implementation reproduces it), the signature's SHA-256 is `6cf677145e53e7eacb4b5d1f8150460be36500c8991c81215c449969678470c8`, and the signature in base64url is:
+
+```
+TENZfJEAz1GaDciIu6iKBebt8j_9vGNr_fV5GcHdKdnZMr3kit-55fTpQkM2Y79mVusMSk-Vfoovf2siAIbBMOb9DPpjma4EVgqf6sbrWOYseei7si7tB7D1FA-MipUTSL2kOI0tJMPKo1bttdUg6iJ3wnyCBqePs4SJFPEbPIqFWxrPBPGrV1WIti0umRotxLthdQ2uVxXRAGvzUuM3fCFD2Lx-kPacXKuujmhkC9GdYyvBqUqBTdeM2bPdxDu_-kqrxmNOJ3evR0XloP3xIcRYLWW8AUs5Y_x54pRp4UX64trM5SxIoAgqf0o0ZfShntC37jS5Hv7S0tnlh1fB55fSdUZgnAF_-0He1eyAdPwJuCbkPNVTVfZkiVwLrjojXI2kr0V3pvE9H9cmEjoKVK0qL5YhzMTHIgXA5UG1S1IShH4S_JKB0HJT2rv3-85lx0_Ooy5-Zm32aG1ysP02Lta2UXL7UKDjATMjnn6WRZUbnkcVsfHTRDvlOBo9fM6728ckS2FTG36M8uvwDAbMwgY8OZGUXIZaOgSci9JHCF2jNygVy2Kwg7yJLiKmg3JdpkflpT14KywBSqGK_Pj-OZNaZ3eqHB6daXbXThdhVPFIzT2RrPtHKZNn81kGcVxfU5uaZUHwF4OGvMrUwed_ybVQvUNszjK3_bB2zMrV_PloOCV49iSox0cXwvZ20RVfGCPrM9X4KF9CLXd9L_BoxjAa4LGBsUE_CkCiCGEs7swsxi_R1QSvTWN9f5iKptO-_2aS4b-V0a2do-OfSa3tB71PmQpYB8IDsgHtPhs_nnrZwPBJNKsPCoOTk8C1-CbeAFerpNEllVYuSjXF3yvC7vusMYz8FkEQFmUGRcIU1ZLSEjllICBgfZUJejAJoDW8b8p_GH6p1zRooTo6xEYIspElSM3rL45HWEqNflYqHf43RAczVVBzl1EQENzvuoYtNBjigKAhtucWUXCnHWluzLsv5JhqeesQGdAT3Pkq5YNYMYiGxummErk6bL68z2treTYKUPTiVprDMZQhGSL97BiMfyIjEx4EWvX6v0FKrqPeiJ2OesePP6Xf3UarZ59hUn1rl0pnR0iOTqkTgTscTFYSQSe8oSD4WQJ_8WgTUHrldSMtZcS5xJ4gMUn5fRv1aWElPiG08AjgO0nRskLyrQB4qYH-yYoKrtdDWSZDpstrWFeQM9glJ6iZn2hYDfT4lpzNrXmXNviLHpzllRE2BGd2tfTgGgVf1FKYhXjImztwfhGlktTBV_hkSKUwYt-EBR84K_jkB2VZwGyanAjWsE9mOexa9ohNQmutWJGsXFytmyLtlZvwgt8-DvfvYhQMMh-GXQZ0IOwOEBBCmRjeCbl5h2NEAWavL8-XswRsA3iugyiUbiILT65AOdA0K7EerNbIpbeV3sQWg04iS1IbiILLkTfSTh_BhGA1XQTdpjxKd12RNuR09Z8skiFTd7puZQHFbs0dzl3l9uMy_fVLA7A1PMDuIWe6AyaVhlHt2WsAQMbfwT_InGORC9XTRyIRHc2oXMDjVcw06exPpv0GQtHahsxpLytwpRleYj06BGXnJ23GnftqKiiTv0GSP4NiRB5wY9QHaDKR9FVDb3fyxTi8Jcy8FWc-DS_QZtwFzduEgfQhuPiSoiR2-qGERy-TVVOW2E4y2CQrqaZf9Wi7OTPK799kvAGE8vPoR7_ivl29rtPHt5dcFxh4cbVN2bMybL3EEw2Fe9HkbmvaLqIQWfZPadXjlnHIHxO43vWJlQX0NvKy7F2yXYGecqJn5CYLBDy2YzNjLaQUqFS-VDMT2Mt_70mxAIkXW-kVpzdu9QHNQqJHyRGXviMGRghAImCjUKpmqm-0FPZMWgiQzuIVOlQC-9exMUbdlYukYtdk0YzfNnq9-ZuMxryfwIVwcCP5i0O25jtOI0cxH1cvCoT84dZdo9Dfb49hHwZbJpmhqWGJu3nhLnvzQ15BY0cIskFs2tIgkEaqeAbymW5pHZrWglgXD-s7F4tiMCYeNuTHl17mCS9XewB0DMgfv4Bhd_SOMpiPfLS10itvfzYXo0AFiwc27dF-ceHRquxlMROASe9rHy1lX34GuBXr5k5Fw_pwA8XoU126Py6jpXzqcVrXwvTyGVoFsxnjvD3yVeV90Asj-2LIk2T7IF9VNCvhbRC1WLvRkD9QgeYT76ybspbKqJ-Qoa8zujGdfyMPLDK-Xigaf7Z_fycvesjwWl6KFdTozjOhDR2noeoZR0YNTMSN-IiSNLJKsxQE1XdeNQKwaCb00UUJWFknmfzl5veJlSp4dZmuhGDGeHD_OqoImLoLRZ3Omf9ddF-aDmZNDr0q_WDMAZGgG36qZ1_4AG3BxWYk0BzvwHWK5c9K81d-4xngDibbyWDYU_YoX5JWbcLc8XcWd2rGMYr_Bu-Gn7Rpoeh63qVE_HYFr9z0Svam8PIv2d9yXQ8ZKI6wshhi8LKFvmjzhtUhV1O2z2xQ_4SU_ETbE5uRdacKQ8tiYaiRxE9gYqPnSj7D1QH6x3fuWgwK8x795nADYl1z1-Xh1JmjNds52GrbEzPqdd-jKv2FbaZj-3zawlQcxbeHIFWOEXE_rYMnwWIzjIvDXcQpy0MzqluqJ86NTqF_sfU6ncywiXC44GgPJ0yE7ctnAZj2pPI7gr3HevGxD-oMdC0zycAko4OFI6XNxAOJ2mwclHN3mOWpFbuOj7Px0mru_r_VDXQQETDomR4Yrhohr9Uj0uYYuYAafpcgdFjHhhItup2MJWeTld7KvFYOT7xLC_zOdNSAzegUAsCtqDuDlvBM1zNYHQ0wa4d_6_SbpYVMmJF4IImY-VhwvsZdxkyTLKIJlAsKvc1OGPVJ1aasvp_87QEwA7i1XpQmDb8o7P3zc0Wbr73ssa6InTRZcABTW2AQTQL462rfB4AutIvi-Ce71bR8TW6fYRTmrK5B1OhwunPfnJM06z7ypRpKXCNhcQyiTGflkj0pXSN43CRmetVDMZGJExnBQV9_rseZTPZJ-xLIxACPRhYwkmP_LKRDKqo-C7qUH9tofqn4HzGaKLHdYfYNfxSirohOLD2s43QI82Pe0yr4SUJHXvfrB28lqtptmFpNDe2dwVfaUybMGhgeAqed8E4Xpodp6uy_I0lll506Z5ldD-vkO5A0lBjvIAV_FEAqhuaDq-fUMK6n-T2nR1PRvsgE3nOK0desr3XKlg9_QgRCPDroS1KUycpmQSGJVmKN7BMRasWT3_5FQ8d6R8P0DdYEifUB5oNbfze72SZV-UvyzswTKVzF64Zm7kTE4UxChYnPrMxexg6UQpKrdTLkV5cwiKRwEk4kBdYSjNs7P3ZQ_debZNWwVaVQksGtsKtkEcCIAQLWd2LYTIVfwg0FLorqo_8uynTcrAOEzA7Ls9MoRf2w6HsU4eV4NbraEQytS7lglCUelWshWsmObRc0XyRvj8ymT_6NN-L531LkTB4yIcpZCauhR2RN931kQubZWl4KZsXaFXkE0RdtbXXwBYZWIj-Z3UxYqswKe3foEiGZXlZm0i9Qk0DVF_nCKnoy0JUnKHZMhF4DW7NzQeuy9E9SdRvjKLTTHIu4YPsgjY6tYLKiJzeNlbL-sNkXQykX0ZILjccOf7E4x1CHq1OO4PoBhmnGycObKkt337BIcMZMzgMzxphvCvg0XxB8j7pkVoAgFr9ACzf-z317IlZRzuaeQbEjHZoMb5-N34BOOLQv7D_buXzFXvF4cB4gU-3Njo2p3ubcYMzjwlgk9D0ONgEfqeqC9oFjKnP1yOyQHmeTNxo5fh_7v-XxSQ6GDaRbslrROReIQnA4yIYfGG6YgtQ_vbOiC9byIEIzkXWikYG-t2WkkjWBdGrYjSWUkjCzElRePW3Un0P3py7RAAq2d_RjNEMeOGr0J3jmeZwzU-RLyTbPvBEOmssgU8nAprUamvHi3Vz-yNajB2oav0Ypq-ZBox4Xaree1OsRzdEltL9EhKMCiW8OfMMbxRyHd9IffpNdy-8Hfd0SWk7YpeU7bVhaqSrJ_5HCFy4NTgd3hO-idn7dCat6uaSAvvspgezRgvthjM4oToTMNGTKNAGDhXYz9nvw4-2g4HoKClqMu7gh485zurCHJEdy6QGDK__p59KPO389JhNhfwx2G5YmxgwKgmt7MsuxjOiFrddw_YPcQaQxjL-RimCeet_dFB2uTO7jRb0EgBvIhCogisLGnmmKHA9AwjdJVASZCUHRY7WJoF-y4ia_suvudKs54VKtMCWIWQs5o3TUHsdZfTgPtRt9pi1CEe77RkllUV9LoDAMAPxFf6fEGUx6j9qVvPqDq6mAdjxVgsFXc75T7MyJrVvx4GttV7Mg2RllFiu63Q0P59BQsvyq5A5Ofd0_8Wqt5Y2wQkM2lpA_zaguuxcbYfiZe_qvg8W7EUfmmld5CM_jc8hGgn-UdlrrMXmCyvmpzOUNSeXddGShOP_ZSjuE7UwBT-kbBtjKOCGzMboCYinJEeEIZNQ9P9Xq9_gs6fFDsRY68U9l3lnzCYUY7ql8VtId4keaZNiGA7_wWv0WjVt7fwq7s19HNApaquli3AOrYOrSE-DlJ6ANvcQsyFW5djcktLYQup2hkQXnmgE1AS2bLYqoJqTLEwzLki-ERH6Tsa51xyAVtIwFKXD6ju3reOf0-14Q-sz4hWoEDvp90JluIw7LDZWJAXkyFm9iSqj90I1YcKwa3_TeDwYOO6aKDQ9Ll11GxuEBT26WmKU_OvhfFpcdYwfTdDNYeyj_vtGDBfUE2fFJhgTvSAlfB6DZ0CgYNV-7K4ZyWs24FPDk-6OcKhp-1_-jIU9w54pojMQ6U71ZtzO0xrPCg1MTS2RD9jA_LBHt0n4AUPz3KFZYmTpat6m2sTHHi41zEfDYyUDjM5YIZl4-EtEGbioNa9exEZ8fTJnEY_s3jEhHXxVd-nnAQsf2RnO9Ab945qgkMEeJ8g0Mil0pDck520LGfKOHmTVGicc9SFIJXhhDtwq97tPeQjZ-YoUFC5EQr-i0D6bu7skGRRMBffm8GnZinpifa7z_Opie0yOX3Cd79E-JCsx_hUQPMBLZeoH_QCekJFFXh8PSZRqwOvzV0xIUbDCGD0Aiuqfi_DqROHQ8KLJGXA6eGkB-Vkmy26d2mhS4U4Mq8fzwExw8xrA6E6KDdE1VpU7Of83ouVii9idfFpUWeJDnCQKxy6oEFPWqtFm9auZSlMFmI9YmZqIt3gyGwp5hK4BC-2eWCezJqQexxEG1gZ90au8ldmm5gCl36iNuv6YUPntqlYL4WRIXtOwtxK5iScN7B45nzfZEPpI203QMc9fVlnOqrpgvrcKTlYKFVultJwRwDhSaBpWbLO8aFTbPoFLvlEsY-vIKV1CtEmbl7ciqo0VwbcqL9fH_5sNxlDOlxJQLwG80cjaWhANC398ELuh-bZ7DvUMAFerdeJ8ws9SR1jmGXQb67XPCayBB44kThRSM-bCjMP3oVuGQ1uWsa-2ImGI6eGgTirlwiiENUTBm23MYlBtiACTQdS1yhOgJ8GwvpaBsZT_ivgpTUoin7zEe3lguUw3HIusbcaLw0NCrkV0Ptk4ZQlDiw-ZsIKdjDssveOpqr-S5s3PMMEcsHwhOYShVu2nPaBjW0iM69tVetOiJhb2xbZGQqp4agEPw3UT5nc65RefwjQih2jP70SlGkNvXdHet44xD5hv16xlJYCZyUXR5tUOKOJYx1Kw0zUhn6jk8OKDnMNFMa-hzGa1EsGI509dSHbyCftZiKG-S7VjkDlTdjZq7-6XEamxevcnwdahmp-u5JIsUqf7kvsM5nScVZxLWjCWmlKXc937CJExpV703zbGe7l-BvvPoglb2iDmj6CH7_zN5Sm1brmatJhj_4IhTIVqCK4wtTvg5Kh3vvepQUkTOUrrEh-V0rQmWqEiby-pg659Mve9wpKLTBLwo0BONJCGmN58_GCLvPBa6sz-UcW5LRsJXKyX2ug6tFoYVhLFEdB7c9fTT5WKal5K2S7MN4-voTcuwTaKoh1CBNyiIAUlohr4Ln4fwKHej4xy6wXySO2RiHeLkky6sCXT14mwTfYJKKVlJWMdtmgeIL59I45WivYHKYWRPih8bY4F5R_6DvV77N7faocjbAcTHrijiOBb8uh9MeMex0V24eJd71h9-or0IWL7OVZYrikko976MojaCJN6bejDe70hK_1YZ7EyKZ3iHqe1v-bSHiu-IvZm0jwT-MvVf5LXKLtmD5Bp3NwIGU_Le0rBlc7n2RoVoaPxapqvzrEmv30HSwnamtgKfq2E15er1Q6QE0c9VebhwFAKvFdcIcPIiD-3fkBGlklhjEHEDI01dRu2TpmTHmk6GsL1ebzHBYF_3MGRcaavAF4K87RpNZAIInmUDURKjdEV2EH8b4_xyhqavDxKqwkEO-bGRRFk9H3R5N6Z8tWy7A5GMpEG9C-WxMzLLoxShDEkBnwspoaxlyycLQIyvcyXn1YuKBl0b30YsVKWSQ0dGy3Lbr9BquhUA5Xc-gnFDW7DOfen-2yE5ysMDzRmuLPujqqPFA1NXyVR6DWyK-h9HqObZX9iGIdRTcRC3BO-1aONGLaQEL-OYP1vIKtnEzeRZuydUl8uHLfbWn774_3tI5IVgSZcBJpYNbepROmTbXB_awNQxtgvLHdLNM__-qgHJGNUjfzVdaEa4YFGBwtEnLcWuyX5QPeCQlFLbnc4p6JY3TJT3aIxIySUGaVqqEBuEJ-DQeXS_fuIiMOtmfZBzrdTDebbd0dQTGeNlpDHujpsGpyTCxwVrJ2fW_6m0jep1f24_B8gaQZSacaAPxKNrj1eVqmZLsA-8YvjyDArt7ULtHGmrb2FMc_xgEdeqy59Z9DgvOS7XmrThpAbv99isz1E94r9kaUXfWJ9MQ8mw4yTI3SzetT0ZANoaLmPKGUNAvHL0he7kLTPiG9c4lVI6NUfhX3iuQMP9v3p93KdFLo3lJt0f-O_w_V9Gclckp0xRX7tm0zGnQ6unyT-hPJPueKutPE0J05Yx01EGcvA996dI-ycmaZkcuN95sHf28lI__2tRYEdK_5ZNJhmbv1NdjQDvd9lqNlNT8d4vxiZLicuuJf0gwtFIe4SBUmNJ-RU-Cd8Y5EmAGCa8aWeh5elhd9tdq3xfeqMalqTjtdEJYofBL1DlKYEN0NkuVbFQwZFTVt7XQ9ZnQQQa2Wlcl4ZVpjerJkXIbbGUG6d-HeRKbdwp5pu8qCxYBW0KZRI691IRQCaEy6yyTkqVAdexnahcc87FGmMTjxgq7jdy-C3lfNZpJnUFUxo8IMbUas3zwPG4Ho17NxGYmVMTsKx1sr03D8gGlgGdz-a_llNmrdu-A8KhwGuzYIEhl3z062tqevMDmOCcud5OoSSTJ8mFEMH4M6-Y7UbDYl-5T0VFeGFiK00xLQeS0yrAAAksDwByAe0myXKIxdLNRIlrwjl1kkhblH9-vHLY2nsdQjcOffEg6hYctkwacTKfWUf_HzrwTgyRayqoUTgs4V0Swg-obP7j9Bum2Bk59ANVrKU5fh1Bu0tnmsInAjEXdCAEEi_ESHEEV4dRgooKTv2gsHCtrbFFZEtEjB2H4JTNG7LglRWjUBx3Dh2Q6p4so86Q-Osru9KwJbGd87U_MFFH335QvaPzimgoNcJuomjzaKZwWxBAEBtWpoMwaF9EjF78rdD5dyAf34aw75OSEJyXYOXqi8MXWqpGCyL2ZHQdkJQ1q9hsMdfnHGEKptSWXOAwjo1lXUsHf8GevWMcJ0Zs1vC5tdc5HxR_E8XjGvXh0E4UY76oYTpj2LHB-iDQ5h-GfVDa2l5DWVx8sHoIrIRWgmHwmjHIQODtTOXaU3b8W6CLHA9Q6iKspit-xxbIO0-E2jYhXrysF7MtpLUusBT-6yIo7CDLgetVpNpkBY-RtqdtDhm35_FBjF0_EPsn4myQXW_HKWKqCo5t6392502kgHbvofpk6Njjv3Ldv-TqK3vT6nWYmJJPEXCoLQO3IRODwv0luBkp1GbrMgvitoXxMPbTr8ALwPYZmvW5RABiJmcuhMDTY2dgWce2sFsPl3SYKhX8Jd1J2Edz75Sb6cfH3hqLmT7FlgTmhYx3Lrl74hUVUG_xvv-H6tyqwV_aRzjk-UR4_uQbAaDmz4lHb8J6jcLQKqbKsPimRZxqCpHofY-1cDm9rp9_IkfAMcPh7b6BXuV-1t5viuZM2fyvz8yLOx8iDdsGQFJb7Wm3uAuEHAvcqwDMwDc3qvWW504dscilsTaYgD3SsW3sg4fjn5Dewy-E5rO6lXq1RSv5pExjalbzMp4Iad-KOCGdE4RTmYonwICr7IipFx9U5ud3BCKi1vED_Ocld2xvqNac1QRNuWmixXNPEMCELZzWMVjzZpjltgwyPo0m-Sxjmf0fL-x-rotyd_xqH4mf9DFho05bmSZD2bHH7fowzv5O9Bi2MyShfbYWC86RuQGksnD28MCe2ntvwErpVerOfMsuJYdkNqutYvPpca-_GwquoXjLSX8i7ycHYyzvwxODZAFUyf_njZ_v0BEueamfFR53eYT21lLEYBRdggnjyYMv_viEYqZQaLIESu4AzhCVXTMVJLdUYjVjGEemaaEpbUpOEE4qGubCrZ-VBN85uJ7J7g2vgD6O41_pJ5lyIl8gAEbZ8HckpGgcEuYm_jA2cR8WlUs8ty8Wv0bqSnQGjp8hjzsEwqX7lczJx2WEVIGZF0lHCHug38Y4Z3fiQWl_1Sridy9eVJzNT5w7PiiPJ9YJQ23M3xi2g71HDeZqAgcCv-iQmFrT6ICyJUKtH-iqUBs9KfxKWFCTFAyubWbu3k9WDidWEL72u26W-azXj_RMlEJyuidPn87v2KfEQjiZX9nomBCHFMBHQl5b8Pl-g5kNZZ3MyUOUyBwPSPHpI1poZOkgooPttFmp_M3K5R3ZegSaYvg_iKPpsi7HjuRcy0OFchKVjdbJCVN8LLWWZEzPl3HiFyP63aWteLcMpYDVvVxNabtrOx9jTddIzq7kUhbLGsdX8vSZ1psxURefcKUtcv77qAKMEd3o7NlbDIrH-VaugNBNnjOVeqj3gBMiWTxmf_E1LDnBSPU6cD094kpXtaSftV44YZ-x_-0I3J1KSw4Ts3WAHYOjlJ1MSlljyI-12G7HKGffr5ow9y6Cx8FvZfKkZxsQeQubJ-pYNOD13ATqMkBDCJmkDgkAwZo6trvnzR5bydToJZtRB3ydhBujf9LxeB7qSFWiFMR-lEFJXdo47SKAf8Jqg3n1NroOU00uhsWjs8xzUtENmlfDaZGYAZKlJKOv-W6qW2eeGnPYI1XBD6v3OoIntM6bM5YUkb1ZTJQKD7uAkDzpco-wVPvb7CTmnW1FrYH5XHM5w4LO9j4o0wXNfX_w50KHPnbDc3geAQ2d_wN0P1lUk4OswzZZ1PJwbInTzqrNoCwVxpHx7q9wXuAjjE-Tk-NmUHPmGHEk8a5783gnK24UEfBMUy0CWjTmABYSKcyLf0SV-Efwca47sd9Znufw_uQF-yoSztmvU1P7LJTIol1mPtj-F1Cdg4AlIPbmmnh3EmWMlVyuH80EdSAFFn9xDaYlA6TiQruSM6PnfvodCqJ_RqBFV3ZRPwCf9LXJahslY897OgA7zmenREc-uxrmqt9xACK5Qqy88V9PkKTMK0Vp3lged8b1p8nscXeCMDPJcfutXDR9t-8sL5NYXVNdnll05AgLMMoeRRGHBRyOnJ9wbRCk1CvJ1yNEfXX0Yzwyf4EaLdIe02gf_Q7ZTLFnuBi05kHIkPdI3w-uS4HvhsfIK7xkKTP915eTpw2MS1gVzl0uHZTalloAOT21HnUTIjo3HFSu6kZoSg9crNTnAKpyPReohx-qVk8YNl2Cz7q1WLemtAzUFB1xBJJ52HU_wwPtdpCSQG-R8N6kUlZ9YUdwnk3C6nN7HKSRCjtWERhil9lLJaCgDyOufsv-30nvQ0Eq43E7Iibj9vWpy-dSa-kgJxeY3REwDllGbu7w0x1-q2i0vJ_WpU3ijl5FgINZWrDGCkYIgR_bdfosRDjsSI-IhRF8UY1VslZq1xZb0ih22SfIrjBQruKWhMiHmqAcnFj3dS4fyBn6ATL5uLQzQvYuewonQt6FRtP4QhH3Hj619ZqmwRZqORjwpeYuqi4KPr7RDuKhgh7bxH_GC4GznybjjrIdEKUi_WB14tI5aJANhr2F_nMrYjsN6JyGpKvmicNILOiOmB13rOYmgqujRywoLANAyIL0JxFYU4MFIxs7Di8yh2gK09-Q3IQe8m-hZdvD5g_UU7PauOASl-U2sB0tKvIK4nQNDJt93eLd3Nw6d33L-S7JrKcdK2EYUVrDkXm5B5VqU4sfE658itGIWq-TtymETg0FKqClffT0-xw_y8tqbVpStrt50y2la7wGOLylk_cp7N5U4CXFguFekDfo1NvErZ2z7y2oT2M
+```
+
+gate0 itself signs hedged, with fresh randomness, so its signatures differ from this one every time; each still verifies under the same key.
+
+### 12.3 Decision (hybrid)
+
+The same line is signed by the hybrid key whose material is:
+
+```
+AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBHHYXcPYx/6O9FuE4r57R2whOscsEIHh54zLrLIDD3/Xj7vCOHaRK/t51b3UEjfOOBQojoozKS64WC3pwTAJFRMiTUFPqHph9r4vpPnNbEzYkB7dHzFqOfF/lPQ7qIi8iw==.MFtAPQ01dYP_IpVQMILXaxeG9e0idCAUFpKIZ4ig4BVbjyqfQWlIivSgUMA3xL5ya7hl6zw5tzaWirx2hv8g-wDAbM33Sl69Qhm-1juYvB9B2GlytcT9lBA-VwQ_G0HJYDnQcZZt1y4hIcIqYCT9_cb7fFATmz7RW1tHipSXjGvuCtQqoHggo-lkubhJ2HY-ggHU8B2cKwelLoaBRTufX-SVPkXP_RjKja0LD-CH8V03I7ThgY_J7yzXPY84NfwXFKbxOzoiLzzcvSU9DWp4tUaCxKxvG2yECVSHIhTnI_tS4qiarPp8r0w7z35Ri4YZvE1IXXEtcHzvdsvHcsHOtMsrUoI7JKRVZIH1FTkcXmRaMfONocr5XG1BLCOhVPsLyr3a0OZSnUSqarL3AcKnQ_QiRN4BmrqAg4cfrY18xL6tr_ZikftU_lPNEKhcDCDpzdkZ3NXLtE0WKcUtoAeRUmR3c70z6ZNeSN0fnsm2W207UwJz61v4xKLsT8MGzdtQYxkKrEcrUkGtDAdnzTAbniWGaJvfpZ6KBuwfX-bV3qUqwRc8DNQyqUozeqW2Fps_gexGMQfdALjQhw1MW9DcbT2h6I3rQZd1vMskfgV_n3Cg9c1K7m9bNTxyWCFN2STEPN3ZAQbECyys8SpnRhqO0qiO2JrtAaV7M45HYJOA76uOfaDdFm7i4bvPpPv9qsDf-Tc5NqsD0Xrw96ksiOIapfgrf3pFiA7CdvctEG7Du6y3q46FocZT4_30DYNt_VBU81YPl2qEK_DESMLREbi2enlN5MChLqqzvI_2laXx5A6Aok6V6F2S961PDs2MVlRT7qfXDRKRxGCIganwbmiNMmzJ3VtbI81mo6aiLSKtzU9u8bxt99-V6DBuWpl83FhVzNGf1URqTstS1DEkDlxFQP_4EZnvTP_-A8R6kfmXIdFFNmwrxS6AYRwwPQr62RWfeIqLx8zdr5eT093NOGJOCGTgFXkHlycCCjcqSLZSMqM-g76DgSRoI0lAdVD0LtjILbHGvm22YhjYW14eWyJ40P4jI0_V8Rhs9zQPa2OqbADsnNEHaDCX1pHssfBpEHOHWKdyCyt92oKmcI_IFr7btXUAKJejO8ctRX9af1FyptotQRpASK8cy-jBR_FA5b3wdxK9s8kq9ZPVSn9amne4dJ2AMA0itKAS17NzitLxF9xEc98z3tdb0zR_N-AkusGWFLJ8LWWdDWLl_BT7De2Jno5yfr23s5HlX4Z6oF4Yr43Y31C78waGg8K_Drd23C_V0b20OYbk7DXJs1Czru1SrLqLuvLmr-SGDEKKZKRmXEiu9HO6PStRVmDzjZ1VNDff0YJOltPgvgaksjBSQHebhh78M6TxIsmpKri9qFJ5s5W1mzVXTyv5_u9cSn8Uudn5ht9_Xy839FdDZ2M5LHTwSKU7KxnlnDMvWoxhb6wM6eX9RoPxd1ov7CnaNg2vl1vXZk9FXnRWt4t0qPpJDP7UPVggHlceGN52_frTT2BLjPormMdykYixg_IyfUUXwkX1djt7KfEsWZFQIlzpTSPskPr91d5lzNtA7rdJGXeglwMSoxnOAvKzlYIsBEI8N4IZgX6qvFP-fXdRv-TVvwpS_b49GxVbaZY2EywIia6XX6Yb2ETj6tMV6Y4d-osqhhWI0_j6DDlgRS_ABoDrF0MVRrQ40n3lwg7novV06IApRk4I2ZgUOrN9Ln7LHqpDgqTZNJHiKy8P4VgSNg9w6IEntzmYxoVxKqwI3bYI0vet-OFhnxd_ieKNNuY5dGB8ved_9UUqv6DPeq5cqgarQkUwzspxS5NhSFLajGveUXlzD47svc-U3qe2F-IkSTVxPN6INWctkDE4pc0vUieAlgW6BBt7UCwRqqtwG5Dcuy6gi7Jxn9du8Z5iNnPcke9yRfdI9gvgAGIC76IK9roj120_mmfNU5FT0CsOuO8qgaGAzO0ZEWelK7Lu5vAvA1orQKK8xcUR-DULUE_zAYtIuoduVtPNnu810W0Vo_-VmYNeyxlSrw_fyuS5yl7n2t7ZNMmdRr3SZW1qq-Y4GncDMCVwK79DUUOni0R8j5q_ZayZYIPH7hCW7EtQ_mFhKAh1dLPl-oi6UPQO9E0fQ_4cqUStmmJaS6dMtGXkvdX2B6a_DuxKLGcEkRwwjEU9jClIuxta9QYgJ_xKlBWSZl_BVuq7LgT1k4WAWARmhUFTJiT_JSqHfif33a8txfi7kwPvwYYKNOAhVsAwBKINy77R4GW9uhesN6bIM-h6O6-7wjlMNCdI9QiS4yBXp6hJN27yyRe_nMNhPZ5feESsazzLrtMXquMNjiat3MdC47fzPH22SZYUPkynGwn1QP3YNcigz3vbZPxuWg0GXpbthS0urSX54BuiT0qacVYJAKV5IyRK0fWnCJosxQ3V-sDXjYn5iOIkLBcceSwsJJbgwpw13AwaCF3oFa9eUBFxjsSS5Xpu-tlc_it74Pp6wlxYkZc7uY-NMr2u0tMFppGMmsT6lxACVX9WnLMPFf1uvZWtt2FTdGU_25kAWfW9nCNiPT53C1E1Pl3YTFodn8WpKv3-JpUbM0HIuXksn2Ls39rkN6PMD05HFrzZaLVLtqXWiItJnoQu95vSQsCtMn5U-uDhXlsz_Hd704nPeLT3Slz4FJKxpdBwmBFJ32ZRJTT79R6VgbWwGSiILTqM5m3_p6R3ZOjCJDflo1QxzOJiw-KAnJBvlt5X1JYauOd26heYtRdkzesofvY_eypYbc8VWtTc71fwtJ6ouui8Xd0jx0M2RmGFhcV8DYbkXl0XrPHeWCgZdhbD5BxBmr2o4U-3iZtMW0H9xyZKqJGU8VSrtIhVp9n-YocqJvvv_qCLFZk9cNHksUcrY5m31NuDYtc9b7AeW_DavuiyttLzW-IdXynHCOvP0GwNQbUfIo8GF18wYKQmIxTSLSa_x7JDiBgDAVid1BZxMipGMS0TShdM7avZ_vasM2SXKlyzZNcd2q9eek031Rf-4JTloLNKPE35qJwpKK5iAcTpZvkCuhqePfxOBUN9Vs7QkDgaVaRz4pAOEAJxKHZqVhUa_NonarE7WLk8bsBkDypdUxwqbc6vgJO0l5SZJtRHXVqJiOVO9F12LOzOmJHxMeZZILdkb8AX2q1Vxz7M4jCH37WXgfw-b8VBiio67snBk7OH8Ilht3bKgL6t2InffqtUyXmP0z7HwDQHB9QLhGkz5_dIfiCQYAX-QBmCvmlA78wVo7C9yrz9gvqWtX_cgF5KiGFKAJ8p1Rk9_68Fllyv9BTtCdSwda3XWOJaR1D7yciCZviaTfzHIJvmLsnwOzg93vHT3h4_kJ6ntU9LQ97yr-6t26VxI084lPUFO7HxE_s3kuaOsuZctOPEcvQxM7END59ZlSNSiHU51DG2IK8lZ0X4Naf2Bvceey53FSLiwIWyg2EmhvqayIzKdYnW
+```
+
+and whose kid is `k-22126e60e6ec9622`, as:
+
+```
+ae0294396fbd063a95622260931d0dd1f7429440870fdbde588a46be04b86424211941d5d9b3b4042aa6d65f20e6829822cb0d40c462a418be448dfd4ba27e102a248eb9523703aa3a2585b6250c58204864dc5e7c8c9ed270d76a828e63eda8.dRCXkxmhY45xGcV5c9H1hIEgB-InA4uhlcWOteNgjtK8OxylTpZcfJ6DRly7mNc3KeSVg3pWw08p9x8YyFjSeJA8ySZuy-11Z9-1aeLWXKlsoa1Ir5mKFM1g7Q1ayfbBTJKZZgyq3v39ZTk9bPV0g2qTy_G5TD-xKKo2novbIbefZjmgOGrz0A_WORa_FpocKfx-9vWHW3QHq5NBbFS47ioktsdiT8E2UhSqny023bHAj9RB64LLWYN6odmPjv_4hxdNGeQRF1N_xy44WipC-InAX235DsOzsGLYUuPNNVUGkKnEK-nL87HYkNin20d5kpk8nsAnBOebZuGBKMOdH-taIUHW1pLj8Mty-JzAccNRZFulnjY9ImLYLwjhuYIdKUUx3Fb4ucHT8o5Wjz9hRerQGnpGHbASXsv2W3UxrPTcZAAZOCK7ak6gAuMPOoGN-kWoDKEHF_RZHHICSQNibcguTEN7wEcxqQSUK4oZJw9ja-pFey8NF51UnZEYx9EbUldNVLvejkDALt8HyV5H0yOBByeodjsOp34OS6nTbEC5uluS5FdzyBsSfYeNE4NvC-7db_DyX4XWb8V4zB8xFrvLbYGHMjroWe_D7jqiWiQlqWe-oGSDSex27mzy5ybz9GunnLrNqvkr33MGwkJ5U27vP2axs9C7NUDYh2y5w5mpH-5aAKQUUIlSavRu4N3lTaYDSZ4WaAQWuLYM52K4eK6pFuvywqC8aqV4kDCtoGpK-6pJYdzQmbYJYt0h5Zxz88P3ABd6cLe9jb97d9p0gGXGp1UNjs0PiqPF8yn9klso5rTuTr-RjpXgWLkzeYnqmFY_P2QXxVSYMS8_r7KcpxAC53sYfuaxXQuFtGGVH9mMjTC25XVQzoqLQBph9QwVkT-ykQfopOfLF7jtlIWLQCvixhaiIuMnPuMWh_MVpGWZTyJzdcU4_-Rcu46S_PDHElAr2VawcCclDTBYrzGCEGxyXVfsozHy71t2rzf1eqPFIc9WD4JO6bTpFV3pB54_wYxI6T1bKIFYps2JX90SP8_kBU3FBeoF6YfrBvCeW-F1_bz_qzQjLD--LR1Syid1dgPP8bgAUs8TZ-3KkRIyM3IEbSlsDX_pPErT_C6ytgB11UzI1tF5Nph2vsnNhNZZ-gdl8NRwsIeBRd4-TF50OugQu5iT_-TGFMY04Ghi6vKVs_HsWNg9hXVLnw-ZoZZci79H7aYWNRPsG-A_5GmzBRaXy_61h5xbpDXPX052VlzXRiuqvu5txFiJJ-WDZK_wfYeS22bZ9-ZkYrUvwsyUfZ6tRkcFjgFNCPaSeR1BXp26Oubk6WwaKjttNXkOUUEUCv_KUV9dY9wau72huZ3Xw1Hv_mBo-qPro5ExpMBuwYA0_e7D8Hcbemq5DNGb4I3S8wITwGY7iG9YrV2KHuWbMbnc3fS7Sge6Ilyfk3OxExEgxw7_TEjJapEgFvswQUiga8Kxa0ZfpQOGbqiqps5V6m8dAmh1Z7jd4NYO2XS1VU9ANlrLiuuagsCuaS2abNdbZmzVHi55Mni2lrfA0P2HMOAuNpMgh1rODnEOaael_C4tHbrq1qfLEYIccZBXXXQNrUrhdqlMVh0hbzl_9LaGqjo1KZMvjRgAUikCqiTGoVfQrFxsOmKdih4eN71So-UXN4cEAPtm0WCextre7HZzEyD3J__1rOxvR3JqpgfUMuPVHGZTsaqWTiCWL13vLEeDLN1MghCZ_-I3owOUEki0Fk-PTHqYDj1I9TFO3Qlx8s5FChaMibyQyeQF92SiCXobt_4P09kTUvcgqEZ3vhY2EkgeU0S8prg1Q44RojsTfcHlAX3XfVZZ8setYJFtEsI_wkPTAR7FCuNfN7mxpPHvhRZbfwlUwNufALQ-Ay7qQg3lowXQEcBZ6usWWWd0gcJIfjy_eiRRsGE0JaS7jtqmcdTkprRqJkk6zmdIGglYcZVZX7TrWG8Z9Mkk8Riylx13UUjBHOs7Pd_BCWY-rtgX_ZXl9S47viuVAZFPO7aO9buYH_4r5P8jCASS12n3NTfI_8dcXTFHoyZZvYZKjKRpAu5a3hS6t57lS4sCWzQiFMq3jDcJPsTV1Pi1ivROkVylTYFqiXj4ASWszE3xBojEPsVElH9WVOJQYJlGkc6WAsfxbWu137GH2wgAp5yhBSgT558Fres_JMFV_pmlZXYiLn0SrmRcpbOLX5XlLNFsatTgbZOHKz6SXU5g_J-cHpVQI51jUzPbOd0axKeEzcyTARhpHjt7OGcdUabVMV107upTMxj9Kx9wo3_K-7HvkXlX9aTWeJxX_la4WFGDaSM14qZXAJ0pe-bbP4sArOJ0GNba3kAHMWJOp9RiT-16idIxVdvV3STBfbp4FN4NZFr9WkegnkkiNzL55RFX4G8cziTxym1msXoHJ0ra171p2wI0qdd3f2NGzaEC6yuJ-Vif3EN-MYH28GHHU9nfSIgRCqAR9pKoqpOdGNZ-oa1pnJDLPE_PhfpJZwnITnBCf3cLDkpuYsWwN_aiDPmRBF5pw7wfktDAkEzYgESPCQHWyiq6L_aGxwLSVj3U9xqQTrz_qFhi4wQl5ITu8FigZbL7E5tAbU6lNN2T7cZ_23pnjYp16cbeSFMZOg-XVrzNwstIAInJ6VfhZWVhb-f7KjCUAx8a9K2dBHqfLnr2cfVlQpEVKoNUJnbiHp7d-cxzmInvZ_8isDwd4qeMSLTd3uoAyTGl1zrH90vZzLD42P0BRvMLxJgiLUdxDHSt0v7lK2eUjs3wMQxMppbOgtIJqb929JmXSEI2_tcvxYc4skslLtHTu0ui0-8t83YZQ8m9ysqKan0uYa6XxT_ETuD1JcmVJm8ytDkuoEcDbtzzCtvcmEnc8uk_irnrALe5Q9mUG-yu-i81E31T-MAewxtUiFZEB9bcD2dCqOg6c9VyHgP9XP1LhIzwW9rZe5BZPL03RA5ZHEwcdJWztQxr6xkSkEoctFR_XX50ezgi3n3nMECiUBc8wEwyLFYp_QZ_Ea11Nmr2fpeqeswc0eeGaeqbk9F6KW7quuh7io3IqPOTpW3svmGVj5tT4OnhWH3-giz_bv8wgaL-tQgT-ZIBlhekh4xGJ-QR7bwpzQMlyCemp9_HcrGZaoOCyO8Ifl5kepB2OsaK5T50TCXtTxcCOE-iPo8LLu2BzraEzJiffX5BsVhmxFWK6ZmShLgqT4vUqoQwR6ecirUQQYS0NHehSndPt_f6nU08hRinFdKxcWebpDc6JKUQyLpmOXJoC58pDVkvGb9PcdthhxHp243HdMazaPZgPTXdGVYr_Wk7gVViV_i4JPEv12OrtF8rWSmiu4M_ugpIb05j1p3uKF4ljC-ogehNH4DjJKoQhAAkik1f6-n6v1uQZR6CNN_1f_IMFXPsJ3FG7lPEH_8t5bgr6HCScIjTku6Sgj9GTJZSeth2T1hMLGg8PbcYqmSKJujla1vugUWhKpf2h7J39S_ejCZ2w8axerlwdUmQ9BP_T140t-mV39TYoGeWsvHp3f6GU-EKj2honNsiXWy-C18nH6l__lqK_pDkocpvJ2GtL6wdVIsTjX6KlSTXwM4K4rXIyuEI4rFa-kLQ09sGy2QiLgp7cEqRFCuYw0Ln-0kZENzwRuBYpx71IErZuXMgILIa84rEnYhx5mhIUriejMgcXp343hZHWw6b4M1dSHYvkvBJ7nlpdmnRTR5ym7E2FdrCx64hqgkDhOXDHX9VZAuEILa7Ohv-GgVYp7akk62D13LnK46n8nXYWYTIEA6VfzgTHY4EV40Zc3mG8Yrg3Nqg4JnMKAuAtIUbjQ9EGj-It_qFMv_Yey4glBnPgq4Zysdv6k4C1wXsZbxL4sBF49tEKVTjCtoScafz6Tqie9FiRF-m0BEdab1Ao5Q9fBqcZ-ekwB485KXRZ_zzLXSXd96d6BNTAdkQv9B4PPrDmNSUNhMR47Z0iRLk-z6sRQ-zPlhb1MU9-D4X50bx5DZFUvFBA8ZAYzf8xu0t4iljhQ--BocYDlD1R8gMAbs6F0EuvmZEV22JcFJer0t9zCtPfLlKJv5yfIuRnXkLexh0cKZ5_NPsZyNB7RkqDtZm-enfwiCnraJateRsw1Tj0BaYBQ0wmbXTPpByKtuoQ-sNtWNTdn3pA9blYHc-XCdgJrdL0-OY9XoREoSwvxo4okXzPXfP7Zu57m7iNDNtbQ9JbKPnFKsus7bfzgAZOb-PxJsgBCS8P8USf1_9bJPZmsxaialApXySGs81jfrBSxnkatLr-7vL3jTlinSd8JhBXv9wWKBwoSYpjMREmuM-qMwjm7E6he93Vt1eDhiSxCCc7BIQSlbuN39oIJ80zKLScVjr44U0iYdAohwVjhmyi6X3RtKYETFxrDL75KwGFkPO8K4M_BjH8E37NkBHfgbBeH4TVnArMglDtm_JABfAVc2FpnGEAQKKLIcIqT8QektGYFl15IV6For2iWNuH1WQ4ZFAGa0GF27jxChnob8quuKeTeABlhQ3yCv--22Fvk7CUmS_9HMSDXHhQrLD_liCZ-RAKdTb2uiI0O36wgsPeFDCzun6Kj0g1hvh0cDh55qS4GrC0Ym9Szzsni4j1UOByZk_bG8dOzEh6I3YdAF3GvnlM_B18BVWR6Ny7XV6ivMwutLkY2YYHDulUdD8O3xQl7yh4qZp7S3u9804-QjtHFlnOvSKnA9BBsEw1CerMD2L8ZV-VbIU5V8eK_eDF5kEByMD-vA2rgYZTLkXuUnKntVerlus5Jzg0y6ngrU3i29zdQGxIFTZ7KTnKQrt1ixFAZ-yNI1FcDTTKFzqwUVeDP1jOZAJNAarXIGvgNrMRVVysjLZyc_xNiWvsueBozlDhwSA8UK7FBCX8-_XkdWyts3w7MFr-LR3AhTlFJ8MzR6MHCQSEtznS8ExnUC5DzU-k5QJtN3Mco-qp465xq0yeJjuMLfvKDEa6Z5R2A8MCaWNJE5QmK2qyzPmg07zNRapOcxrWioVAlYUIZAc4gBFfzcXziDxjCBGi8JNtfO5JELWAEvl_idTrTXeA3VuxUNl50CN4z1FRjcadXkfnelnO_jrgvn6YymVyoStyvyD3rMbdxjF3hpdbZn9Pvx6df9q6tHXj9fm_kEznc5U1yXcU59SscjbnNJdVORIWsBjO-rvbOO9hjH9A4lbhbZyUfhlcEdXWPZdUcbE2omWmExzmwzQ4ARLbQ-1MacBNuFBVfk-YdcDuwiO96npoAA5N2EfXehyCuCi7LpQq0iE1FzXmNvMGPG6WOYXhBfI5ARNrxz1KAunnb5HqxPpii_3sH9d7h8bPN1dxM6UeHXwUnsHHvipjQ-Uwz1dHtYv07KheiX85SlDLbMUmx4rrEicjQM-Chp9_0H4ILQzQFktx2nxVsUcN2nEaf_BqsixdH0ZW2OlkLsVcpz5gpA8kcqySFrW3eZg7EiLvjxvZ6wK88VwX86KAvGL8ABGFQbXP27pFB2Qi58X3sa3D_iZvSFrtS2IJVh0DjRVk1872BBpoIyeMnpOQOVjr3VLPnaGZiy05PdFHsPgzWNJaYkaQZjsMFD_F6ai6xU0GkZO9QSdyrvmnSu4t5aeCGUyZ4Uxfgi5Gng9QTnjaxRQZ1hOIKeBoo9N0FZTlG-LDGyHOTxawx2QteWemem6fMsKbxpBvvAwD2J_XouD84QKd0fK2qfptLgwVFssgieDiWsdZNxaiqr6giJRGmr_bgqH6vDo-rlOm1niSUeYH0BXhP9FMY1M0ieg0391CoMwoNuIlT6CHPASfFkWTFJBh1W2x3AjlZuc8SrzAiKgONp_uSEd1TlJL44ZaHYRmOAq8GjLdNjQwdUmtNOWqrt4EXRvHbP8F4ixVKokbNnkq23gA8aSDVEcks1_vhcBpi8OVR7Iqofa6dofctilZcB3fXzUIRwGws5tH02dEzPWr1WXwaZAQsA7j9zn7gUv3KKWgHsJ_nk-RxInducf4IVNg81xfP7g6_arROftATAsCcTp39GUoHrl1IFq6VY1_-xusouYedpmpsl6r3s27-BR6PJ6TOxwu6sTaXqLrc7j7_Vmw8kDGy9JU1yQoLy_3OT9NzmLj5yzyjxPfJKe0_v_JyhBUlRxiQIIChaVw-MDKGJ_gJnT4-jqAAAAAAAAAAAAAAAJDBkgKC82QA
+```
+
+The P-384 half is the 192 hex characters before the dot; the ML-DSA-87 half is the base64url after it. Both verify over those exact bytes: the P-384 half signs them with SHA-384 and no context, and the ML-DSA-87 half signs them under the context `gate0-v1`. The P-384 nonce is randomized, so this pins one verification, not one signing run.
+
+### 12.4 Operator approval
+
+For the body:
+
+```json
+{"args":{"sql":"DROP TABLE users;"},"nonce":"00112233445566778899aabbccddeeff","timestamp":1764099990,"tool":"db.run_sql"}
+```
+
+from actor `support` of account `acme`, with a 115 s review window, the body hashes to `e58900b63358b70f53f5a0e11c7d9c5e81bf9c596dcf9bf3d8689b7bd8f7083c` and the line is:
+
+```
+gate0 APPROVE until 2025-11-25 19:48:25 UTC (acme/support): [*CHECK* 0xe58900b63358b70f53f5a0e11c7d9c5e81bf9c596dcf9bf3d8689b7bd8f7083c] db.run_sql {"sql":"DROP TABLE users;"}
+```
+
+and the RFC 8032 key signs it as:
+
+```
+c69a3f2bc200796db17b41baa3f52773fe77a0ea9a91c9a661d6b08d49e26228272321002d55e733cc52bb8ed59c6c0ce33aaf44274fcea123f0f5696bffca05
+```
+
+### 12.5 Policy file
+
+For a file whose SHA-256 is `60b35093aa96b9387c3157f515f5f2db30034d78401814f6b205ea59357589d1`, the owner line is:
+
+```
+gate0 CREATE ACCOUNT (acme): [*CHECK* 0x60b35093aa96b9387c3157f515f5f2db30034d78401814f6b205ea59357589d1] policy.toml v1
+```
+
+and the RFC 8032 key signs it as:
+
+```
+c5d237db5ed495f953c2a49c828330067b6696efe64fe063597a3802a32b7e566ba8a6a4fda67c21afea2948d1dd1bef4e0f7dc39682a1459228f89189a3510a
+```
+
+### 12.6 Key claim
+
+The RFC 8032 key signs:
+
+```
+gate0 CLAIM KEY (acme): ssh-ed25519 pending-token_01
+```
+
+as:
+
+```
+00ba39a2488c861bfd12c7449a876f0867d8de78cd7d3bd3e07ac4e90456f3ab748c90f23655a1dc8262f28c9a8c0acd1f78437b3c56631fb431a4ae5920de05
+```
+
+### 12.7 Action
+
+The RFC 8032 key signs this exact message:
+
+```
+gate0-v1|acme|action|support|proxy1|k-0123456789abcdef|60b35093aa96b9387c3157f515f5f2db30034d78401814f6b205ea59357589d1|00112233445566778899aabbccddeeff|1764099990
+```
+
+as:
+
+```
+a4336b30e4e75ad8dad64e7c92274fa8e4f63517756505c105619a7be40442ce9e0a18eb59fe03fea7ee11e8c4fce59031c2ab9e616d7e7bc5063050876e2202
+```
+
+This vector and the next test the signing alone: `proxy1`, the kid `k-0123456789abcdef` and the SHA-256 are made-up inputs, not one connected request. A real executor id is `k` plus its kid's first seven hex digits, and the kid is derived from the key (section 3.1). The request body is the signature, a newline, then the JSON whose SHA-256 the message carries.
+
+### 12.8 Poll
+
+The RFC 8032 key signs this exact message:
+
+```
+gate0-v1|acme|poll|support|proxy1|k-0123456789abcdef|60b35093aa96b9387c3157f515f5f2db30034d78401814f6b205ea59357589d1|00112233445566778899aabbccddeeff
+```
+
+as:
+
+```
+2677641045b464dff8881ce360dd87c48beac17df509ca5bc7102cafe2943ca0ce4fe3d596c59a977357bbf5c0ae0eb772c4f9bdb3bff61b84a5c48b8cbfca08
+```
+
+## 13. Limits and non-goals
+
+- gate0 does not sandbox the tool. The executor runs it; where and with what rights is the integrator's choice.
+- gate0 does not see outputs. A tool whose effect lies in content the call does not show (a merge, an install, a patch, firmware) should go to a person by tool rule. The risk score assumes such input could be malicious, but a rule is certain.
+- Its judgment is a model's. Tool rules, the review-everything switch, the delay and sampled reviews exist because scores can be wrong.
+- It does not embed a model. Scoring goes to a backend; a self-hosted model works through any OpenAI-compatible server that returns log-probabilities.
+- The owner key is not recoverable. Back it up offline; losing it freezes the policy at the last accepted version.

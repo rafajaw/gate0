@@ -1,0 +1,31 @@
+# gate0's Enterprise Edition. This directory is under the Elastic License 2.0 (ee/LICENSE), not under the core's licenses.
+[package]
+name = "gate0-ee"
+version = "0.1.0"
+edition = "2024"
+description = "gate0's Enterprise Edition: what a company with many operators needs to run gate0 at scale."
+repository = "https://github.com/rafajaw/gate0"
+license = "Elastic-2.0"
+publish = false
+
+[[bin]]
+name = "gate0-license"
+path = "src/bin/gate0_license.rs"
+
+[dependencies]
+gate0-core.workspace = true
+hyper.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+ed25519-dalek.workspace = true
+http-body-util.workspace = true
+hyper-util.workspace = true
+
+[lints]
+workspace = true

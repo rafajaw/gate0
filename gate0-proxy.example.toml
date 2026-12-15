@@ -1,0 +1,24 @@
+# gate0 MCP proxy config: gate0 proxy --config gate0-proxy.toml
+# An MCP client with no hooks starts the proxy over stdin and stdout, in place of the MCP server; the proxy starts the
+# server behind itself. It opens no port. It holds the executor's private key; the actor never sees it.
+# Keep this file, the key file and the state file in a folder only you can write (chmod 700).
+
+gate0_url = "http://127.0.0.1:8080"
+account_name = "acme"                     # the account name: it leads every signed message (gate0-v1|acme|action|…)
+executor_key_file = "/home/me/.gate0/executor.key"   # the file `gate0 executor-key` wrote; readable by its owner only (chmod 600)
+# executor_key_env = "GATE0_EXECUTOR_KEY" # instead of the file: the key's contents in this variable
+executor = "k0a1b2c3"                     # the executor id from the signed file: k + the kid's first 7 hex digits
+actor = "support"                         # the actor id; names are 1-8 chars, a letter then letters, digits or _
+target = "supabase"
+pending_timeout_seconds = 120             # slightly longer than the 115 s human review deadline; the proxy then denies
+
+# Required: pin the owner's public key and point at the owner-signed policy file. The proxy trusts only the machine key
+# or the operator keys the file grants the tool.
+owner_public_key = "slh-dsa-sha2-256s:<base64url public key>"   # `gate0 owner-key` prints the owner line
+policy_file = "/etc/gate0/policy.toml"                      # the owner-signed policy.toml; policy.toml.sig sits beside it
+# state_file = "/home/me/.gate0/gate0-proxy.toml.state"     # the accepted policy version and owner; <config>.state by default
+
+# Upstream: a stdio MCP server command...
+upstream_command = ["npx", "-y", "@supabase/mcp-server-supabase@latest", "--read-only", "--project-ref=<your-project-ref>"]
+# ...or a Streamable HTTP MCP server:
+# upstream_url = "https://mcp.example.com/mcp"

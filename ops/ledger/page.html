@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>gate0 Ledger signer</title>
+<style>
+:root { --bg: #f6f7f9; --panel: #ffffff; --text: #16181d; --muted: #5b6270; --line: #d9dde4; --accent: #2457d6; --good: #17803d; --bad: #b42318; --warn: #a15c07; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0f1115; --panel: #171a21; --text: #e7e9ee; --muted: #9aa3b2; --line: #2a2f3a; --accent: #7ea2ff; --good: #4ccf7a; --bad: #ff7b72; --warn: #f2b84b; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+main { max-width: 760px; margin: 32px auto; padding: 0 16px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+p { color: var(--muted); margin: 0 0 16px; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+label { display: block; font-weight: 600; margin: 12px 0 4px; }
+label:first-child { margin-top: 0; }
+textarea, input { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: 13px/1.4 ui-monospace, monospace; }
+textarea { min-height: 64px; resize: vertical; }
+.row { display: flex; gap: 12px; }
+.row > div { flex: 1; }
+button { margin-top: 14px; padding: 9px 16px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; font: 600 14px system-ui, sans-serif; cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: wait; }
+button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+#log div { padding: 3px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+#log .act { color: var(--accent); font-weight: 600; }
+#log .done { color: var(--good); font-weight: 600; }
+#log .error { color: var(--bad); font-weight: 600; }
+#log .warn { color: var(--warn); }
+</style>
+</head>
+<body>
+<main>
+<h1>Sign a gate0 line with a Ledger</h1>
+<p>BIP-322 message signing on the Ledger Bitcoin app 2.6.0 or newer. The device shows the account, the address and the exact line; this page checks the signature and prints the proof gate0 verifies. It holds no key and has no network access.</p>
+<section>
+<label for="message">The exact line to sign</label>
+<textarea id="message" spellcheck="false" placeholder="gate0 UPDATE ACCOUNT (owner1): [*CHECK* 0x…] policy.toml v2"></textarea>
+<label for="address">The address the policy file names (bc1q…)</label>
+<input id="address" spellcheck="false" autocomplete="off">
+<div class="row">
+<div><label for="account">Account</label><input id="account" type="number" min="0" value="0"></div>
+<div><label for="depth">Addresses to search</label><input id="depth" type="number" min="1" max="1000" value="50"></div>
+</div>
+<button id="sign">Connect the Ledger and sign</button>
+</section>
+<section>
+<div id="log"></div>
+<label for="proof">The proof (for gate0 sign-policy --wallet-proof)</label>
+<textarea id="proof" readonly spellcheck="false"></textarea>
+<button id="copy" class="ghost">Copy the proof</button>
+</section>
+</main>
+<script>/*SCRIPT*/</script>
+</body>
+</html>

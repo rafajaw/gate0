@@ -1,0 +1,5 @@
+# Build and check image for the gate0 strip: the Tauri toolchain lives here, never on the host.
+FROM docker.io/library/rust@sha256:30a9c647e188457aac6e0bd3f9d73ae725dc3f36e57a2808ba3dde653c7c6db8
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb \
+ && rm -rf /var/lib/apt/lists/*

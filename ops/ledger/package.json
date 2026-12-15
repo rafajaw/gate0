@@ -1,0 +1,16 @@
+{
+  "name": "gate0-ledger-sign",
+  "private": true,
+  "type": "module",
+  "description": "Builds the one-page BIP-322 signer for a Ledger (WebHID). Built and run only in podman.",
+  "dependencies": {
+    "@bitcoinerlab/secp256k1": "1.2.0",
+    "@ledgerhq/hw-transport-webhid": "6.36.0",
+    "@ledgerhq/ledger-bitcoin": "0.3.2",
+    "bitcoinjs-lib": "7.0.5",
+    "buffer": "6.0.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
